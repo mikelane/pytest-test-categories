@@ -90,7 +90,7 @@ We can intercept subprocess spawning at multiple levels:
 3. **os functions**: Patch os.system, os.popen
 4. **multiprocessing**: Patch Process.start()
 
-Note: The `os.spawn*` and `os.exec*` families are rarely used in modern Python code and are not intercepted in the initial implementation. They can be added if needed based on user feedback.
+The `os.spawn*` and `os.exec*` families are intercepted as well. A successful `os.exec*` call replaces the pytest process itself, which silently ends the test run with the new program's exit code ([issue #265](https://github.com/mikelane/pytest-test-categories/issues/265)).
 
 ## Decision
 
@@ -278,7 +278,7 @@ Documentation: See docs/architecture/adr-003-process-isolation.md
 
 ### Trade-offs
 
-1. **Incomplete Coverage**: `os.spawn*` and `os.exec*` families not initially intercepted
+1. **Incomplete Coverage**: `os.posix_spawn` and `os.fork` are not intercepted, nor are references taken before activation (`from os import execv`)
 2. **Global Patching**: Subprocess patching affects entire process during test
 3. **Performance Overhead**: Minor overhead from spawn interception (negligible)
 4. **Complexity**: Adds to configuration surface area
@@ -355,15 +355,17 @@ The following entry points are intercepted:
 - `os.system` (function wrapper)
 - `os.popen` (function wrapper)
 - `multiprocessing.Process` (class replacement)
+- `os.spawn*` family (spawnl, spawnle, spawnlp, spawnlpe, spawnv, spawnve, spawnvp, spawnvpe), where the platform provides them (function wrapper)
+- `os.exec*` family (execl, execle, execlp, execlpe, execv, execve, execvp, execvpe) (function wrapper)
 
-### Not Intercepted (Future Work)
+The `os` functions are built on top of one another, so each call is checked once, at the outermost function. A forked child inherits the patches and is passed through, because raising there would unwind it into a second copy of the pytest run.
 
-The following are not intercepted in the initial implementation:
+**Warn mode limitation**: warn mode records the violation and then proceeds, so an `os.exec*` call still replaces the pytest process and the recorded warning is lost with it. Only strict mode keeps the test run alive.
 
-- `os.spawn*` family (spawnl, spawnle, spawnlp, spawnlpe, spawnv, spawnve, spawnvp, spawnvpe)
-- `os.exec*` family (execl, execle, execlp, execlpe, execv, execve, execvp, execvpe)
+### Not Intercepted
 
-These are rarely used in modern Python code. They can be added based on user feedback.
+- `os.posix_spawn`, `os.posix_spawnp` and `os.fork`
+- References taken before activation (`from os import execv`)
 
 ### Thread Safety Considerations
 

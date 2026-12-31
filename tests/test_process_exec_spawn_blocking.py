@@ -1,0 +1,391 @@
+"""Test that SubprocessPatchingBlocker intercepts the os.exec* and os.spawn* families.
+
+A successful os.exec* call replaces the running interpreter, so no test here may
+reach a real one in-process: end-to-end tests run pytest in a disposable child,
+and in-process tests stub the os primitives before activating the blocker.
+
+S606 is suppressed because calling these functions is the behavior under test.
+"""
+# ruff: noqa: S606
+
+from __future__ import annotations
+
+import os
+from typing import TYPE_CHECKING
+
+import pytest
+
+from pytest_test_categories.adapters.process import SubprocessPatchingBlocker
+from pytest_test_categories.exceptions import SubprocessViolationError
+from pytest_test_categories.ports.network import EnforcementMode
+from pytest_test_categories.types import TestSize
+
+if TYPE_CHECKING:
+    from collections.abc import (
+        Callable,
+        Iterator,
+    )
+
+    from pytest_mock import (
+        MockerFixture,
+        MockType,
+    )
+
+EXEC_FAMILY = ('execl', 'execle', 'execlp', 'execlpe', 'execv', 'execve', 'execvp', 'execvpe')
+
+SPAWN_FAMILY = ('spawnl', 'spawnle', 'spawnlp', 'spawnlpe', 'spawnv', 'spawnve', 'spawnvp', 'spawnvpe')
+
+SPAWN_TEST_FILE = """
+import os
+import sys
+
+import pytest
+
+PYTHON = sys.executable
+ENV = dict(os.environ)
+ARGV = [PYTHON, '-c', 'pass']
+
+CALLS = {
+    'spawnl': (PYTHON, *ARGV),
+    'spawnle': (PYTHON, *ARGV, ENV),
+    'spawnlp': (PYTHON, *ARGV),
+    'spawnlpe': (PYTHON, *ARGV, ENV),
+    'spawnv': (PYTHON, ARGV),
+    'spawnve': (PYTHON, ARGV, ENV),
+    'spawnvp': (PYTHON, ARGV),
+    'spawnvpe': (PYTHON, ARGV, ENV),
+}
+
+
+@pytest.mark.small
+@pytest.mark.parametrize('name', [name for name in CALLS if hasattr(os, name)])
+def it_spawns_a_process(name):
+    getattr(os, name)(os.P_WAIT, *CALLS[name])
+
+
+@pytest.mark.small
+def it_runs_afterwards():
+    assert True
+"""
+
+FORKED_CHILD_TEST_FILE = """
+import os
+import sys
+
+import pytest
+
+from pytest_test_categories.adapters.process import SubprocessPatchingBlocker
+from pytest_test_categories.ports.network import EnforcementMode
+from pytest_test_categories.types import TestSize
+
+
+@pytest.mark.medium
+def it_lets_a_forked_child_exec():
+    blocker = SubprocessPatchingBlocker()
+    blocker.activate(TestSize.SMALL, EnforcementMode.STRICT)
+    try:
+        pid = os.fork()
+        if not pid:
+            try:
+                os.execv(sys.executable, [sys.executable, '-c', 'raise SystemExit(7)'])
+            finally:
+                os._exit(1)
+        _, status = os.waitpid(pid, 0)
+    finally:
+        blocker.deactivate()
+    assert os.waitstatus_to_exitcode(status) == 7
+"""
+
+EXEC_TEST_FILE = """
+import os
+import sys
+
+import pytest
+
+PYTHON = sys.executable
+ENV = dict(os.environ)
+ARGV = [PYTHON, '-c', 'pass']
+
+CALLS = {
+    'execl': (PYTHON, *ARGV),
+    'execle': (PYTHON, *ARGV, ENV),
+    'execlp': (PYTHON, *ARGV),
+    'execlpe': (PYTHON, *ARGV, ENV),
+    'execv': (PYTHON, ARGV),
+    'execve': (PYTHON, ARGV, ENV),
+    'execvp': (PYTHON, ARGV),
+    'execvpe': (PYTHON, ARGV, ENV),
+}
+
+
+@pytest.mark.small
+@pytest.mark.parametrize('name', CALLS)
+def it_replaces_the_process(name):
+    getattr(os, name)(*CALLS[name])
+
+
+@pytest.mark.small
+def it_runs_afterwards():
+    assert True
+"""
+
+
+@pytest.mark.medium
+class DescribeExecAndSpawnEnforcementEndToEnd:
+    def it_fails_each_exec_call_and_keeps_running(self, pytester: pytest.Pytester) -> None:
+        pytester.makepyfile(test_exec_calls=EXEC_TEST_FILE)
+        pytester.makeini('[pytest]\npython_functions = it_*\n')
+
+        result = pytester.runpytest_subprocess(
+            '--test-categories-enforcement=strict',
+            '--test-categories-distribution-enforcement=off',
+        )
+
+        result.assert_outcomes(failed=len(EXEC_FAMILY), passed=1)
+        result.stdout.fnmatch_lines(['*SubprocessViolationError*'])
+
+    def it_fails_each_spawn_call_and_keeps_running(self, pytester: pytest.Pytester) -> None:
+        pytester.makepyfile(test_spawn_calls=SPAWN_TEST_FILE)
+        pytester.makeini('[pytest]\npython_functions = it_*\n')
+
+        result = pytester.runpytest_subprocess(
+            '--test-categories-enforcement=strict',
+            '--test-categories-distribution-enforcement=off',
+        )
+
+        result.assert_outcomes(failed=sum(hasattr(os, name) for name in SPAWN_FAMILY), passed=1)
+        result.stdout.fnmatch_lines(['*SubprocessViolationError*'])
+
+    @pytest.mark.skipif(not hasattr(os, 'fork'), reason='os.fork is not available')
+    def it_lets_a_forked_child_exec(self, pytester: pytest.Pytester) -> None:
+        pytester.makepyfile(test_forked_child=FORKED_CHILD_TEST_FILE)
+        pytester.makeini('[pytest]\npython_functions = it_*\n')
+
+        result = pytester.runpytest_subprocess('--test-categories-distribution-enforcement=off')
+
+        result.assert_outcomes(passed=1)
+
+
+@pytest.fixture
+def exec_primitives(mocker: MockerFixture) -> MockerFixture:
+    mocker.patch.object(os, 'execv', side_effect=FileNotFoundError)
+    mocker.patch.object(os, 'execve', side_effect=FileNotFoundError)
+    return mocker
+
+
+@pytest.fixture
+def violations(mocker: MockerFixture) -> MockType:
+    return mocker.stub()
+
+
+@pytest.fixture
+def make_blocker(violations: MockType) -> Iterator[Callable[[EnforcementMode], SubprocessPatchingBlocker]]:
+    blocker = SubprocessPatchingBlocker()
+    blocker.violation_callback = violations
+
+    def activate(mode: EnforcementMode) -> SubprocessPatchingBlocker:
+        blocker.current_test_nodeid = 'test_x.py::it_x'
+        blocker.activate(TestSize.SMALL, mode)
+        return blocker
+
+    yield activate
+    blocker.reset()
+
+
+@pytest.mark.medium
+class DescribeExecInterception:
+    @pytest.mark.parametrize(
+        ('name', 'call_args'),
+        [
+            ('execl', ('/bin/tool', 'tool', '-x')),
+            ('execle', ('/bin/tool', 'tool', '-x', {})),
+            ('execlp', ('/bin/tool', 'tool', '-x')),
+            ('execlpe', ('/bin/tool', 'tool', '-x', {})),
+            ('execv', ('/bin/tool', ['tool', '-x'])),
+            ('execve', ('/bin/tool', ['tool', '-x'], {})),
+            ('execvp', ('/bin/tool', ['tool', '-x'])),
+            ('execvpe', (b'/bin/tool', [b'tool', b'-x'], {})),
+        ],
+    )
+    def it_reports_the_executable_and_its_arguments(
+        self,
+        exec_primitives: MockerFixture,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        name: str,
+        call_args: tuple[object, ...],
+    ) -> None:
+        make_blocker(EnforcementMode.STRICT)
+
+        with pytest.raises(SubprocessViolationError) as exc_info:
+            getattr(os, name)(*call_args)
+
+        assert (exc_info.value.method, exc_info.value.command, exc_info.value.command_args) == (
+            f'os.{name}',
+            '/bin/tool',
+            ('-x',),
+        )
+
+    @pytest.mark.parametrize(
+        ('name', 'call_args'),
+        [
+            ('execl', ('/bin/tool', 'tool')),
+            ('execlp', ('tool', 'tool')),
+            ('execvpe', ('tool', ['tool'], {'PATH': '/first:/second'})),
+        ],
+    )
+    def it_records_one_violation_for_a_delegating_call_in_warn_mode(
+        self,
+        exec_primitives: MockerFixture,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        violations: MockType,
+        name: str,
+        call_args: tuple[object, ...],
+    ) -> None:
+        make_blocker(EnforcementMode.WARN)
+
+        with pytest.raises(FileNotFoundError):
+            getattr(os, name)(*call_args)
+
+        violations.assert_called_once()
+
+    def it_records_each_separate_call_in_warn_mode(
+        self,
+        exec_primitives: MockerFixture,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        violations: MockType,
+    ) -> None:
+        make_blocker(EnforcementMode.WARN)
+
+        with pytest.raises(FileNotFoundError):
+            os.execl('/bin/tool', 'tool')
+        with pytest.raises(FileNotFoundError):
+            os.execl('/bin/tool', 'tool')
+
+        assert violations.call_count == 2
+
+    def it_passes_through_without_a_violation_in_a_forked_child(
+        self,
+        mocker: MockerFixture,
+        exec_primitives: MockerFixture,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        violations: MockType,
+    ) -> None:
+        make_blocker(EnforcementMode.STRICT)
+        mocker.patch.object(os, 'getpid', return_value=os.getpid() + 1)
+
+        with pytest.raises(FileNotFoundError):
+            os.execv('/bin/tool', ['tool'])
+
+        violations.assert_not_called()
+
+    def it_reports_the_function_name_when_called_without_arguments(
+        self,
+        exec_primitives: MockerFixture,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+    ) -> None:
+        make_blocker(EnforcementMode.STRICT)
+
+        with pytest.raises(SubprocessViolationError) as exc_info:
+            os.execv()  # type: ignore[call-arg]
+
+        assert exc_info.value.command == 'execv'
+
+    def it_skips_functions_the_platform_lacks(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+    ) -> None:
+        monkeypatch.delattr(os, 'execlpe')
+
+        make_blocker(EnforcementMode.STRICT).deactivate()
+
+        assert not hasattr(os, 'execlpe')
+
+    @pytest.mark.parametrize('restore', ['deactivate', 'reset'])
+    def it_restores_the_original_functions(
+        self,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        restore: str,
+    ) -> None:
+        originals = [getattr(os, name) for name in EXEC_FAMILY]
+        blocker = make_blocker(EnforcementMode.STRICT)
+
+        getattr(blocker, restore)()
+
+        assert [getattr(os, name) for name in EXEC_FAMILY] == originals
+
+
+@pytest.mark.medium
+class DescribeSpawnInterception:
+    @pytest.fixture
+    def spawn_primitives(self, mocker: MockerFixture) -> None:
+        mocker.patch.object(os, 'spawnv', create=True, return_value=0)
+        mocker.patch.object(os, 'spawnve', create=True, return_value=0)
+        mocker.patch.object(os, 'spawnvp', create=True, return_value=0)
+        mocker.patch.object(os, 'spawnvpe', create=True, return_value=0)
+
+    @pytest.mark.parametrize(
+        ('name', 'call_args'),
+        [
+            ('spawnv', (0, '/bin/tool', ['tool', '-x'])),
+            ('spawnve', (0, '/bin/tool', ['tool', '-x'], {})),
+            ('spawnvp', (0, '/bin/tool', ['tool', '-x'])),
+            ('spawnvpe', (0, '/bin/tool', ['tool', '-x'], {})),
+        ],
+    )
+    def it_reports_the_executable_and_its_arguments(
+        self,
+        spawn_primitives: None,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        name: str,
+        call_args: tuple[object, ...],
+    ) -> None:
+        make_blocker(EnforcementMode.STRICT)
+
+        with pytest.raises(SubprocessViolationError) as exc_info:
+            getattr(os, name)(*call_args)
+
+        assert (exc_info.value.method, exc_info.value.command, exc_info.value.command_args) == (
+            f'os.{name}',
+            '/bin/tool',
+            ('-x',),
+        )
+
+    @pytest.mark.skipif(not hasattr(os, 'spawnlpe'), reason='os.spawnlpe is not available')
+    @pytest.mark.parametrize(
+        ('name', 'call_args'),
+        [
+            ('spawnl', (0, '/bin/tool', 'tool', '-x')),
+            ('spawnle', (0, '/bin/tool', 'tool', '-x', {})),
+            ('spawnlp', (0, '/bin/tool', 'tool', '-x')),
+            ('spawnlpe', (0, '/bin/tool', 'tool', '-x', {})),
+        ],
+    )
+    def it_records_one_violation_for_a_delegating_call_in_warn_mode(
+        self,
+        spawn_primitives: None,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        violations: MockType,
+        name: str,
+        call_args: tuple[object, ...],
+    ) -> None:
+        make_blocker(EnforcementMode.WARN)
+
+        getattr(os, name)(*call_args)
+
+        violations.assert_called_once_with(
+            'process', 'test_x.py::it_x', f'Attempted subprocess via os.{name}: /bin/tool -x', failed=False
+        )
+
+    @pytest.mark.parametrize('restore', ['deactivate', 'reset'])
+    def it_restores_the_original_functions(
+        self,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        restore: str,
+    ) -> None:
+        originals = [getattr(os, name, None) for name in SPAWN_FAMILY]
+        blocker = make_blocker(EnforcementMode.STRICT)
+
+        getattr(blocker, restore)()
+
+        assert [getattr(os, name, None) for name in SPAWN_FAMILY] == originals

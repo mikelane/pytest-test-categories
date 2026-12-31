@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Block the `os.exec*` and `os.spawn*` families for small tests. A small test calling `os.execv` under `--test-categories-enforcement=strict` replaced the pytest process, ending the run with the new program's exit code and no summary. These calls now raise `SubprocessViolationError`. In warn mode an `os.exec*` call is recorded and still replaces the process (#265)
+
 ## v1.2.2 (2026-09-13)
 
 ### Fixed

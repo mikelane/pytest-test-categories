@@ -18,9 +18,17 @@ Intercepted Entry Points:
 - os.system
 - os.popen
 - multiprocessing.Process
+- os.exec* (execl, execle, execlp, execlpe, execv, execve, execvp, execvpe)
+- os.spawn* (spawnl, spawnle, spawnlp, spawnlpe, spawnv, spawnve, spawnvp,
+  spawnvpe), where the platform provides them
 
-Note: The os.spawn* and os.exec* families are not currently intercepted as they
-are rarely used in modern Python code. They can be added based on user feedback.
+In WARN mode an os.exec* call is recorded and then proceeds, so it still replaces
+the pytest process and the recorded warning is lost with it. Only STRICT mode
+keeps the test run alive.
+
+A forked child inherits the patches but is never blocked. A reference taken
+before activation (``from os import execv``) is not intercepted. Neither are
+os.posix_spawn and os.fork.
 
 Example:
     >>> blocker = SubprocessPatchingBlocker()
@@ -42,6 +50,8 @@ from __future__ import annotations
 import multiprocessing
 import os
 import subprocess
+import threading
+from contextlib import contextmanager
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -55,7 +65,34 @@ from pytest_test_categories.ports.process import ProcessBlockerPort
 from pytest_test_categories.types import TestSize
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import (
+        Callable,
+        Iterator,
+    )
+
+_EXEC_FUNCTIONS = ('execl', 'execle', 'execlp', 'execlpe', 'execv', 'execve', 'execvp', 'execvpe')
+_SPAWN_FUNCTIONS = ('spawnl', 'spawnle', 'spawnlp', 'spawnlpe', 'spawnv', 'spawnve', 'spawnvp', 'spawnvpe')
+
+
+def _describe_os_call(name: str, operands: tuple[Any, ...]) -> tuple[str, tuple[str, ...]]:
+    """Extract the executable and its arguments from an os.exec* or os.spawn* call.
+
+    The spawn functions take a mode before the executable. The l variants take the
+    arguments one by one (the e variants add a trailing environment), while the v
+    variants take them as a single sequence. The first argument is the program's
+    own name, so it is not reported.
+    """
+    if name.startswith('spawn'):
+        operands = operands[1:]
+    if not operands:
+        return name, ()
+    file, *rest = operands
+    variant = name.removeprefix('exec').removeprefix('spawn')
+    if variant.startswith('v'):
+        argv = rest[0] if rest and isinstance(rest[0], (list, tuple)) else ()
+    else:
+        argv = rest[:-1] if variant.endswith('e') else rest
+    return os.fsdecode(file), tuple(os.fsdecode(arg) for arg in argv[1:])
 
 
 class SubprocessPatchingBlocker(ProcessBlockerPort):
@@ -105,6 +142,9 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
         object.__setattr__(self, '_original_os_system', None)
         object.__setattr__(self, '_original_os_popen', None)
         object.__setattr__(self, '_original_mp_process', None)
+        object.__setattr__(self, '_original_os_process_functions', {})
+        object.__setattr__(self, '_activation_pid', None)
+        object.__setattr__(self, '_delegation', threading.local())
 
     def _do_activate(self, test_size: TestSize, enforcement_mode: EnforcementMode) -> None:
         """Install subprocess/os wrappers to intercept process spawns.
@@ -139,6 +179,16 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
         os.system = self._create_patched_os_system()  # type: ignore[assignment]
         os.popen = self._create_patched_os_popen()
         multiprocessing.Process = self._create_patched_mp_process()  # type: ignore[misc,assignment]
+        self._patch_os_process_functions()
+
+    def _patch_os_process_functions(self) -> None:
+        """Wrap every os.exec* and os.spawn* function this platform provides."""
+        names = (*_EXEC_FUNCTIONS, *_SPAWN_FUNCTIONS)
+        originals = {name: getattr(os, name) for name in names if hasattr(os, name)}
+        object.__setattr__(self, '_original_os_process_functions', originals)
+        object.__setattr__(self, '_activation_pid', os.getpid())
+        for name, original in originals.items():
+            setattr(os, name, self._create_patched_os_process_function(name, original))
 
     def _do_deactivate(self) -> None:
         """Restore the original subprocess/os functions.
@@ -181,6 +231,9 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
         original_mp_process = object.__getattribute__(self, '_original_mp_process')
         if original_mp_process is not None:
             multiprocessing.Process = original_mp_process  # type: ignore[misc]
+
+        for name, original in object.__getattribute__(self, '_original_os_process_functions').items():
+            setattr(os, name, original)
 
     def _do_check_spawn_allowed(self, command: str, args: tuple[str, ...]) -> bool:  # noqa: ARG002
         """Check if process spawn is allowed by test size rules.
@@ -259,6 +312,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
         object.__setattr__(self, '_original_os_system', None)
         object.__setattr__(self, '_original_os_popen', None)
         object.__setattr__(self, '_original_mp_process', None)
+        object.__setattr__(self, '_original_os_process_functions', {})
 
         super().reset()
         self.current_test_size = None
@@ -465,6 +519,62 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
             return original_os_popen(cmd, *pargs, **kwargs)
 
         return patched_os_popen
+
+    def _must_pass_through(self) -> bool:
+        """Check whether an os.exec* or os.spawn* call was already handled or is not the test's own.
+
+        The os module builds these functions on top of one another, so a call
+        made while delegating is part of one already checked. A forked child
+        inherits the patches, and raising there would unwind it into a second
+        copy of the pytest run.
+
+        """
+        activation_pid = object.__getattribute__(self, '_activation_pid')
+        delegation = object.__getattribute__(self, '_delegation')
+        return os.getpid() != activation_pid or getattr(delegation, 'active', False)
+
+    @contextmanager
+    def _delegating(self) -> Iterator[None]:
+        """Mark this thread as running an original os function."""
+        delegation = object.__getattribute__(self, '_delegation')
+        delegation.active = True
+        try:
+            yield
+        finally:
+            delegation.active = False
+
+    def _create_patched_os_process_function(
+        self,
+        name: str,
+        original: Callable[..., Any],
+    ) -> Callable[..., Any]:
+        """Create an os.exec* or os.spawn* wrapper that intercepts process spawns.
+
+        Returns:
+            A wrapper function that checks permissions before calling.
+
+        """
+        blocker = self
+
+        def patched_os_process_function(
+            *args: Any,  # noqa: ANN401
+            **kwargs: Any,  # noqa: ANN401
+        ) -> Any:  # noqa: ANN401
+            """Check permissions then delegate to the actual os function."""
+            if blocker._must_pass_through():  # noqa: SLF001
+                return original(*args, **kwargs)
+
+            command, cmd_args = _describe_os_call(name, (*args, *kwargs.values()))
+
+            if not blocker._do_check_spawn_allowed(command, cmd_args):  # noqa: SLF001
+                blocker._do_on_violation(  # noqa: SLF001
+                    command, cmd_args, blocker.current_test_nodeid, f'os.{name}'
+                )
+
+            with blocker._delegating():  # noqa: SLF001
+                return original(*args, **kwargs)
+
+        return patched_os_process_function
 
     def _create_patched_mp_process(self) -> type:
         """Create a multiprocessing.Process wrapper that intercepts process spawns.
