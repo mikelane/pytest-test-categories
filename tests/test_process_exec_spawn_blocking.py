@@ -35,6 +35,8 @@ EXEC_FAMILY = ('execl', 'execle', 'execlp', 'execlpe', 'execv', 'execve', 'execv
 
 SPAWN_FAMILY = ('spawnl', 'spawnle', 'spawnlp', 'spawnlpe', 'spawnv', 'spawnve', 'spawnvp', 'spawnvpe')
 
+AVAILABLE_SPAWN_COUNT = sum(hasattr(os, name) for name in SPAWN_FAMILY)
+
 SPAWN_TEST_FILE = """
 import os
 import sys
@@ -79,21 +81,25 @@ from pytest_test_categories.ports.network import EnforcementMode
 from pytest_test_categories.types import TestSize
 
 
+def run_in_forked_child():
+    pid = os.fork()
+    if not pid:
+        try:
+            os.execv(sys.executable, [sys.executable, '-c', 'raise SystemExit(7)'])
+        finally:
+            os._exit(1)
+    _, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status)
+
+
 @pytest.mark.medium
 def it_lets_a_forked_child_exec():
     blocker = SubprocessPatchingBlocker()
     blocker.activate(TestSize.SMALL, EnforcementMode.STRICT)
-    try:
-        pid = os.fork()
-        if not pid:
-            try:
-                os.execv(sys.executable, [sys.executable, '-c', 'raise SystemExit(7)'])
-            finally:
-                os._exit(1)
-        _, status = os.waitpid(pid, 0)
-    finally:
-        blocker.deactivate()
-    assert os.waitstatus_to_exitcode(status) == 7
+    exit_code = run_in_forked_child()
+    blocker.deactivate()
+
+    assert exit_code == 7
 """
 
 EXEC_TEST_FILE = """
@@ -130,6 +136,10 @@ def it_runs_afterwards():
 """
 
 
+def _current_functions(names: tuple[str, ...]) -> list[object]:
+    return [getattr(os, name, None) for name in names]
+
+
 @pytest.mark.medium
 class DescribeExecAndSpawnEnforcementEndToEnd:
     def it_fails_each_exec_call_and_keeps_running(self, pytester: pytest.Pytester) -> None:
@@ -153,7 +163,7 @@ class DescribeExecAndSpawnEnforcementEndToEnd:
             '--test-categories-distribution-enforcement=off',
         )
 
-        result.assert_outcomes(failed=sum(hasattr(os, name) for name in SPAWN_FAMILY), passed=1)
+        result.assert_outcomes(failed=AVAILABLE_SPAWN_COUNT, passed=1)
         result.stdout.fnmatch_lines(['*SubprocessViolationError*'])
 
     @pytest.mark.skipif(not hasattr(os, 'fork'), reason='os.fork is not available')
@@ -307,12 +317,12 @@ class DescribeExecInterception:
         make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         restore: str,
     ) -> None:
-        originals = [getattr(os, name) for name in EXEC_FAMILY]
+        originals = _current_functions(EXEC_FAMILY)
         blocker = make_blocker(EnforcementMode.STRICT)
 
         getattr(blocker, restore)()
 
-        assert [getattr(os, name) for name in EXEC_FAMILY] == originals
+        assert _current_functions(EXEC_FAMILY) == originals
 
 
 @pytest.mark.medium
@@ -383,9 +393,9 @@ class DescribeSpawnInterception:
         make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         restore: str,
     ) -> None:
-        originals = [getattr(os, name, None) for name in SPAWN_FAMILY]
+        originals = _current_functions(SPAWN_FAMILY)
         blocker = make_blocker(EnforcementMode.STRICT)
 
         getattr(blocker, restore)()
 
-        assert [getattr(os, name, None) for name in SPAWN_FAMILY] == originals
+        assert _current_functions(SPAWN_FAMILY) == originals

@@ -149,6 +149,7 @@ See: https://pytest-test-categories.readthedocs.io/en/latest/errors/process-isol
 - `subprocess.call`
 - `subprocess.check_output`
 - `os.popen`
+- `os.exec*` and `os.spawn*`
 
 **Remediation:**
 

@@ -93,6 +93,10 @@ The following process spawning entry points are intercepted:
 **os module:**
 - `os.system` - Run command in shell
 - `os.popen` - Open pipe to/from command
+- `os.spawn*` - Spawn a process (`spawnl`, `spawnv` and their variants, where the platform provides them)
+- `os.exec*` - Replace the current process (`execl`, `execv` and their variants)
+
+In warn mode an `os.exec*` call is recorded and then proceeds, so it still replaces the pytest process: the run ends there and the recorded warning is lost. Only strict mode keeps the run alive.
 
 **multiprocessing module:**
 - `multiprocessing.Process` - Spawn new Python interpreter process
