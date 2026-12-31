@@ -14,6 +14,7 @@ from pytest_test_categories.adapters.process import SubprocessPatchingBlocker
 from pytest_test_categories.exceptions import SubprocessViolationError
 from pytest_test_categories.ports.network import EnforcementMode
 from pytest_test_categories.types import TestSize
+from tests._utils.forked_child import run_in_forked_child
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -347,20 +348,20 @@ class DescribeProcessStartInterception:
 
         assert exc_info.value.command == 'Process'
 
+    @pytest.mark.skipif(not hasattr(os, 'fork'), reason='Windows has no fork')
     def it_passes_through_in_a_forked_child(
         self,
-        mocker: MockerFixture,
         activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         start: MockType,
         violations: MockType,
     ) -> None:
         activate_blocker(EnforcementMode.STRICT)
-        mocker.patch.object(process_adapter, '_getpid', return_value=os.getpid() + 1)
 
-        multiprocessing.Process().start()
+        def starts_without_a_violation() -> bool:
+            multiprocessing.Process().start()
+            return (start.call_count, violations.call_count) == (1, 0)
 
-        violations.assert_not_called()
-        start.assert_called_once()
+        assert run_in_forked_child(starts_without_a_violation) == 0
 
     def it_stays_in_force_when_a_test_mocks_getpid(
         self,

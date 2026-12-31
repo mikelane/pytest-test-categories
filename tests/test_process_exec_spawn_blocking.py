@@ -21,6 +21,7 @@ from pytest_test_categories.adapters.process import SubprocessPatchingBlocker
 from pytest_test_categories.exceptions import SubprocessViolationError
 from pytest_test_categories.ports.network import EnforcementMode
 from pytest_test_categories.types import TestSize
+from tests._utils.forked_child import run_in_forked_child
 
 if TYPE_CHECKING:
     from collections.abc import (
@@ -349,20 +350,21 @@ class DescribeExecInterception:
         with pytest.raises(SubprocessViolationError):
             os.execv('/bin/tool', ['tool'])
 
+    @pytest.mark.skipif(not hasattr(os, 'fork'), reason='Windows has no fork')
     def it_passes_through_without_a_violation_in_a_forked_child(
         self,
-        mocker: MockerFixture,
         exec_primitives: None,
         activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         violations: MockType,
     ) -> None:
         activate_blocker(EnforcementMode.STRICT)
-        mocker.patch.object(process_adapter, '_getpid', return_value=os.getpid() + 1)
 
-        with pytest.raises(FileNotFoundError):
-            os.execv('/bin/tool', ['tool'])
+        def reaches_the_real_exec_without_a_violation() -> bool:
+            with pytest.raises(FileNotFoundError):
+                os.execv('/bin/tool', ['tool'])
+            return violations.call_count == 0
 
-        violations.assert_not_called()
+        assert run_in_forked_child(reaches_the_real_exec_without_a_violation) == 0
 
     def it_reports_the_function_name_when_called_without_arguments(
         self,
@@ -597,7 +599,6 @@ class DescribeOsFunctionsForLargerTests:
         assert os.execv is original
 
 
-@pytest.mark.medium
 class IndexableDescriptor:
     """A descriptor that is not an int, which the real functions also accept."""
 
@@ -606,6 +607,7 @@ class IndexableDescriptor:
         return 987654
 
 
+@pytest.mark.medium
 class DescribeFileDescriptorCalls:
     @pytest.mark.parametrize(
         ('name', 'call_args'),

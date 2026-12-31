@@ -131,6 +131,15 @@ class DescribeStdlibWorkerReplacement:
 
         assert thread.run() is True
 
+    def it_recognizes_a_predating_thread_when_a_test_mocks_is_alive(
+        self, replacement: StdlibWorkerReplacement, mocker: MockerFixture
+    ) -> None:
+        thread = ParkedThread(lambda: management_loop(replacement))
+        replacement.remember_running_threads()
+        mocker.patch.object(threading.Thread, 'is_alive', return_value=False)
+
+        assert thread.run() is True
+
     def it_stops_counting_the_ident_of_a_thread_that_has_finished(self) -> None:
         finish = threading.Event()
         thread = threading.Thread(target=finish.wait, args=(5,))
