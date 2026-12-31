@@ -14,6 +14,7 @@ from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures import process as executor_process
 from multiprocessing.pool import Pool
 from typing import TYPE_CHECKING
+from weakref import WeakSet
 
 if TYPE_CHECKING:
     from types import CodeType
@@ -51,11 +52,11 @@ class StdlibWorkerReplacement:
 
     def __init__(self) -> None:
         """Know no threads until asked to remember the running ones."""
-        self._threads: frozenset[threading.Thread] = frozenset()
+        self._threads: WeakSet[threading.Thread] = WeakSet()
 
     def remember_running_threads(self) -> None:
         """Note which threads exist before the test body runs."""
-        self._threads = frozenset(_running_threads())
+        self._threads = WeakSet(_running_threads())
 
     def is_happening_here(self) -> bool:
         """Whether a remembered pool management thread is replacing a worker right now."""

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import gc
 import threading
+import weakref
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -96,6 +98,22 @@ class DescribeStdlibWorkerReplacement:
         replacement.remember_running_threads()
 
         assert thread.run() is False
+
+    def it_lets_a_remembered_thread_be_garbage_collected_once_it_finishes(
+        self, replacement: StdlibWorkerReplacement
+    ) -> None:
+        finish = threading.Event()
+        thread = threading.Thread(target=finish.wait, args=(5,))
+        thread.start()
+        replacement.remember_running_threads()
+        reference = weakref.ref(thread)
+
+        finish.set()
+        thread.join(5)
+        del thread
+        gc.collect()
+
+        assert reference() is None
 
 
 @pytest.mark.small
