@@ -101,7 +101,7 @@ In warn mode an `os.exec*` call is recorded and then proceeds, so it still repla
 **multiprocessing module:**
 - Starting any worker process, in every start method: `multiprocessing.Process` and its subclasses, `multiprocessing.get_context(...).Process`, `multiprocessing.Pool`, `concurrent.futures.ProcessPoolExecutor` and `multiprocessing.Manager`
 
-The check happens when the process starts, so creating a `Process` without starting it is allowed. Strict suites that use process pools in small tests may see new failures. In warn mode, a small test that starts a worker with `spawn` or `forkserver` can also be reported as a filesystem violation, because `multiprocessing` writes to a pipe while launching the worker.
+The check happens when the process starts, so creating a `Process` without starting it is allowed. Strict suites that use process pools in small tests may see new failures. In warn mode, a small test that starts a worker can also be reported as a filesystem violation, caused by `multiprocessing`'s own setup.
 
 ### Spawn Interception
 

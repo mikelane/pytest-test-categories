@@ -184,7 +184,7 @@ class DescribeMultiprocessingEnforcementEndToEnd:
         result = _run(pytester, WORKERS.replace('SIZE', size), mode)
 
         assert (result.ret, result.parseoutcomes()['passed']) == (0, ENTRY_POINT_COUNT + 2)
-        result.stdout.no_fnmatch_line('*Attempted subprocess*')
+        result.stdout.no_fnmatch_line('*Process:*tests*')
 
     def it_blocks_default_and_subclassed_processes_only_when_started(self, pytester: pytest.Pytester) -> None:
         result = _run(pytester, DEFAULT_CONTEXT_FILE, 'strict')

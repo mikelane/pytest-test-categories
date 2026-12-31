@@ -155,7 +155,7 @@ Strict and warn mode both warn when a small test creates a thread. Unlike other 
 
 Threading monitoring never blocks thread creation, only warns about it.
 
-If your strict suite runs with warnings as errors (`-W error`), these warnings fail the tests that create threads, including threads created inside third-party code. Suppress the warning with the `filterwarnings` example under [Suppress Specific Warnings](#suppress-specific-warnings), or promote the test to `@pytest.mark.medium`.
+If your strict suite runs with warnings as errors (`-W error`), these warnings fail the tests that create threads, including threads created inside third-party code. Suppress the warning with the `filterwarnings` example under [Suppress Warning for Known Cases](#6-suppress-warning-for-known-cases), or promote the test to `@pytest.mark.medium`.
 
 ## Common Remediation Strategies
 
@@ -323,7 +323,7 @@ import warnings
 def test_with_expected_threading():
     # Suppress the specific warning
     with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", message="Small test.*uses threading")
+        warnings.filterwarnings("ignore", message="Small test.*uses (threading|concurrent)")
 
         # Code that legitimately uses threading
         from myapp.tasks import run_with_timeout
