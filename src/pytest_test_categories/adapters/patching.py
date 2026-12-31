@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import (
     TYPE_CHECKING,
     Any,
+    Protocol,
 )
 
 from pytest_test_categories.ports.network import BlockerState
@@ -20,7 +21,19 @@ if TYPE_CHECKING:
 _WRAPPED_BY = '__test_categories_wrapped_by__'
 
 
-def mark_wrapper(wrapper: Callable[..., Any], original: Callable[..., Any], owner: Any) -> Callable[..., Any]:  # noqa: ANN401
+class _WrapperOwner(Protocol):
+    """A blocker or monitor that installs patching wrappers."""
+
+    @property
+    def state(self) -> BlockerState:
+        """Whether the owner is active."""
+
+
+def mark_wrapper(
+    wrapper: Callable[..., Any],
+    original: Callable[..., Any],
+    owner: _WrapperOwner,
+) -> Callable[..., Any]:
     """Record what a patching wrapper wraps, and which blocker or monitor installed it."""
     setattr(wrapper, _WRAPPED_BY, (wrapper, original, owner))
     return wrapper
@@ -59,7 +72,7 @@ def _beneath_wrappers(function: Callable[..., Any]) -> Callable[..., Any]:
     return function if record is None else _beneath_wrappers(record[0])
 
 
-def _wrapper_record(function: Callable[..., Any]) -> tuple[Callable[..., Any], Any] | None:
+def _wrapper_record(function: Callable[..., Any]) -> tuple[Callable[..., Any], _WrapperOwner] | None:
     """Return the original and owner of a patching wrapper.
 
     The wrapper is matched by identity, so a decorator that copied its attributes
