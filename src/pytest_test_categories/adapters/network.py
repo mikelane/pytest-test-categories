@@ -254,7 +254,7 @@ class SocketPatchingNetworkBlocker(NetworkBlockerPort):
 
         def patched_lookup(*args: Any, **kwargs: Any) -> Any:  # noqa: ANN401
             """Check permissions then delegate to the actual lookup."""
-            if blocker._blocks_lookups():  # noqa: SLF001
+            if blocker._guards_lookups():  # noqa: SLF001
                 target = _lookup_target(name, args, kwargs)
                 if target is not None:
                     blocker._on_lookup_violation(name, *target)  # noqa: SLF001
@@ -263,7 +263,7 @@ class SocketPatchingNetworkBlocker(NetworkBlockerPort):
 
         return mark_wrapper(patched_lookup, original, self)
 
-    def _blocks_lookups(self) -> bool:
+    def _guards_lookups(self) -> bool:
         """Only an active, enforcing blocker guarding a small test restricts lookups.
 
         A test that mocks a lookup can leave a wrapper behind after deactivation,

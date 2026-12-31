@@ -193,7 +193,7 @@ def _spawnve_parameters(mode: int, file: str, args: list[str], env: dict[str, st
 
 
 # Pinned because a platform may lack these, or name their parameters differently
-POSIX_SPAWN_SIGNATURES = {
+SPAWNV_SIGNATURES = {
     'spawnv': inspect.signature(_spawnv_parameters),
     'spawnve': inspect.signature(_spawnve_parameters),
     'spawnvp': inspect.signature(_spawnv_parameters),
@@ -203,7 +203,7 @@ POSIX_SPAWN_SIGNATURES = {
 
 def _register_as_real(mocker: MockerFixture, stubs: dict[str, MockType]) -> None:
     mocker.patch.dict(process_adapter.REAL_OS_FUNCTIONS, stubs)
-    mocker.patch.dict(process_adapter.OS_SIGNATURES, POSIX_SPAWN_SIGNATURES)
+    mocker.patch.dict(process_adapter.OS_SIGNATURES, SPAWNV_SIGNATURES)
 
 
 @pytest.fixture
@@ -218,7 +218,7 @@ def violations(mocker: MockerFixture) -> MockType:
 
 
 @pytest.fixture
-def make_blocker(violations: MockType) -> Iterator[Callable[[EnforcementMode], SubprocessPatchingBlocker]]:
+def activate_blocker(violations: MockType) -> Iterator[Callable[[EnforcementMode], SubprocessPatchingBlocker]]:
     blocker = SubprocessPatchingBlocker()
     blocker.violation_callback = violations
 
@@ -249,11 +249,11 @@ class DescribeExecInterception:
     def it_reports_the_executable_and_its_arguments(
         self,
         exec_primitives: None,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         name: str,
         call_args: tuple[object, ...],
     ) -> None:
-        make_blocker(EnforcementMode.STRICT)
+        activate_blocker(EnforcementMode.STRICT)
 
         with pytest.raises(SubprocessViolationError) as exc_info:
             getattr(os, name)(*call_args)
@@ -275,12 +275,12 @@ class DescribeExecInterception:
     def it_records_one_violation_for_a_delegating_call_in_warn_mode(
         self,
         exec_primitives: None,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         violations: MockType,
         name: str,
         call_args: tuple[object, ...],
     ) -> None:
-        make_blocker(EnforcementMode.WARN)
+        activate_blocker(EnforcementMode.WARN)
 
         with pytest.raises(FileNotFoundError):
             getattr(os, name)(*call_args)
@@ -292,10 +292,10 @@ class DescribeExecInterception:
     def it_records_each_separate_call_in_warn_mode(
         self,
         exec_primitives: None,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         violations: MockType,
     ) -> None:
-        make_blocker(EnforcementMode.WARN)
+        activate_blocker(EnforcementMode.WARN)
 
         with pytest.raises(FileNotFoundError):
             os.execl('/bin/tool', 'tool')
@@ -307,10 +307,10 @@ class DescribeExecInterception:
     def it_passes_through_a_wrapper_kept_after_deactivation(
         self,
         exec_primitives: None,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         violations: MockType,
     ) -> None:
-        blocker = make_blocker(EnforcementMode.STRICT)
+        blocker = activate_blocker(EnforcementMode.STRICT)
         kept = os.execv
         blocker.deactivate()
 
@@ -324,14 +324,14 @@ class DescribeExecInterception:
         monkeypatch: pytest.MonkeyPatch,
         mocker: MockerFixture,
         exec_primitives: None,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
     ) -> None:
         before = os.execv
-        blocker = make_blocker(EnforcementMode.STRICT)
+        blocker = activate_blocker(EnforcementMode.STRICT)
         with monkeypatch.context() as patch:
             patch.setattr(os, 'execv', mocker.stub())
             blocker.deactivate()
-        make_blocker(EnforcementMode.STRICT)
+        activate_blocker(EnforcementMode.STRICT)
 
         blocker.deactivate()
 
@@ -341,9 +341,9 @@ class DescribeExecInterception:
         self,
         mocker: MockerFixture,
         exec_primitives: None,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
     ) -> None:
-        make_blocker(EnforcementMode.STRICT)
+        activate_blocker(EnforcementMode.STRICT)
         mocker.patch('os.getpid', return_value=4242)
 
         with pytest.raises(SubprocessViolationError):
@@ -353,10 +353,10 @@ class DescribeExecInterception:
         self,
         mocker: MockerFixture,
         exec_primitives: None,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         violations: MockType,
     ) -> None:
-        make_blocker(EnforcementMode.STRICT)
+        activate_blocker(EnforcementMode.STRICT)
         mocker.patch.object(process_adapter, '_getpid', return_value=os.getpid() + 1)
 
         with pytest.raises(FileNotFoundError):
@@ -367,9 +367,9 @@ class DescribeExecInterception:
     def it_reports_the_function_name_when_called_without_arguments(
         self,
         exec_primitives: None,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
     ) -> None:
-        make_blocker(EnforcementMode.STRICT)
+        activate_blocker(EnforcementMode.STRICT)
 
         with pytest.raises(SubprocessViolationError) as exc_info:
             os.execv()  # type: ignore[call-arg]
@@ -379,22 +379,22 @@ class DescribeExecInterception:
     def it_skips_functions_the_platform_lacks(
         self,
         monkeypatch: pytest.MonkeyPatch,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
     ) -> None:
         monkeypatch.delattr(os, 'execlpe')
 
-        make_blocker(EnforcementMode.STRICT).deactivate()
+        activate_blocker(EnforcementMode.STRICT).deactivate()
 
         assert not hasattr(os, 'execlpe')
 
     @pytest.mark.parametrize('restore', ['deactivate', 'reset'])
     def it_restores_the_original_functions(
         self,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         restore: str,
     ) -> None:
         originals = _current_functions(EXEC_FAMILY)
-        blocker = make_blocker(EnforcementMode.STRICT)
+        blocker = activate_blocker(EnforcementMode.STRICT)
 
         getattr(blocker, restore)()
 
@@ -423,11 +423,11 @@ class DescribeSpawnInterception:
     def it_reports_the_executable_and_its_arguments(
         self,
         spawn_primitives: None,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         name: str,
         call_args: tuple[object, ...],
     ) -> None:
-        make_blocker(EnforcementMode.STRICT)
+        activate_blocker(EnforcementMode.STRICT)
 
         with pytest.raises(SubprocessViolationError) as exc_info:
             getattr(os, name)(*call_args)
@@ -451,12 +451,12 @@ class DescribeSpawnInterception:
     def it_records_one_violation_for_a_delegating_call_in_warn_mode(
         self,
         spawn_primitives: None,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         violations: MockType,
         name: str,
         call_args: tuple[object, ...],
     ) -> None:
-        make_blocker(EnforcementMode.WARN)
+        activate_blocker(EnforcementMode.WARN)
 
         getattr(os, name)(*call_args)
 
@@ -467,11 +467,11 @@ class DescribeSpawnInterception:
     @pytest.mark.parametrize('restore', ['deactivate', 'reset'])
     def it_restores_the_original_functions(
         self,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         restore: str,
     ) -> None:
         originals = _current_functions(SPAWN_FAMILY)
-        blocker = make_blocker(EnforcementMode.STRICT)
+        blocker = activate_blocker(EnforcementMode.STRICT)
 
         getattr(blocker, restore)()
 
@@ -498,7 +498,7 @@ class DescribeMalformedAndUnusualCalls:
     def it_leaves_a_malformed_call_to_the_original_function(  # noqa: PLR0913
         self,
         mocker: MockerFixture,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         violations: MockType,
         name: str,
         call_args: tuple[object, ...],
@@ -506,7 +506,7 @@ class DescribeMalformedAndUnusualCalls:
     ) -> None:
         original = mocker.patch.object(os, name, side_effect=TypeError)
         mocker.patch.dict(process_adapter.REAL_OS_FUNCTIONS, {name: original})
-        make_blocker(EnforcementMode.STRICT)
+        activate_blocker(EnforcementMode.STRICT)
 
         with pytest.raises(TypeError):
             getattr(os, name)(*call_args, **keywords)
@@ -527,7 +527,7 @@ class DescribeMalformedAndUnusualCalls:
     def it_describes_any_valid_call(  # noqa: PLR0913
         self,
         mocker: MockerFixture,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         name: str,
         call_args: tuple[object, ...],
         keywords: dict[str, object],
@@ -535,7 +535,7 @@ class DescribeMalformedAndUnusualCalls:
         arguments: tuple[str, ...],
     ) -> None:
         _register_as_real(mocker, {name: mocker.patch.object(os, name)})
-        make_blocker(EnforcementMode.STRICT)
+        activate_blocker(EnforcementMode.STRICT)
 
         with pytest.raises(SubprocessViolationError) as exc_info:
             getattr(os, name)(*call_args, **keywords)
@@ -550,13 +550,13 @@ class DescribeOsFunctionsReplacedBeforeActivation:
     def it_leaves_the_replacement_in_place(
         self,
         mocker: MockerFixture,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         violations: MockType,
         mode: EnforcementMode,
         name: str,
     ) -> None:
         replacement = mocker.patch.object(os, name)
-        blocker = make_blocker(mode)
+        blocker = activate_blocker(mode)
 
         getattr(os, name)('tool', ['tool'])
         during = getattr(os, name)
@@ -584,10 +584,10 @@ class DescribeOsFunctionsForLargerTests:
         monkeypatch: pytest.MonkeyPatch,
         mocker: MockerFixture,
         exec_primitives: None,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
     ) -> None:
         original = os.execv
-        blocker = make_blocker(EnforcementMode.STRICT)
+        blocker = activate_blocker(EnforcementMode.STRICT)
         with monkeypatch.context() as patch:
             patch.setattr(os, 'execv', mocker.stub())
             blocker.deactivate()
@@ -611,12 +611,12 @@ class DescribeFileDescriptorCalls:
     def it_reports_a_descriptor_that_the_function_can_run(
         self,
         mocker: MockerFixture,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         name: str,
         call_args: tuple[object, ...],
     ) -> None:
         _register_as_real(mocker, {name: mocker.patch.object(os, name, create=True)})
-        make_blocker(EnforcementMode.STRICT)
+        activate_blocker(EnforcementMode.STRICT)
 
         with pytest.raises(SubprocessViolationError) as exc_info:
             getattr(os, name)(*call_args)
@@ -639,14 +639,14 @@ class DescribeFileDescriptorCalls:
     def it_leaves_a_descriptor_that_the_function_cannot_run(
         self,
         mocker: MockerFixture,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         violations: MockType,
         name: str,
         call_args: tuple[object, ...],
     ) -> None:
         original = mocker.patch.object(os, name, create=True)
         _register_as_real(mocker, {name: original})
-        make_blocker(EnforcementMode.STRICT)
+        activate_blocker(EnforcementMode.STRICT)
 
         getattr(os, name)(*call_args)
 

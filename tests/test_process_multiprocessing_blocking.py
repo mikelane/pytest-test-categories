@@ -220,7 +220,7 @@ def violations(mocker: MockerFixture) -> MockType:
 
 
 @pytest.fixture
-def make_blocker(
+def activate_blocker(
     start: MockType,  # noqa: ARG001 - stubbed before the blocker wraps it
     violations: MockType,
 ) -> Iterator[Callable[[EnforcementMode], SubprocessPatchingBlocker]]:
@@ -240,11 +240,11 @@ def make_blocker(
 class DescribeProcessStartInterception:
     def it_records_exactly_one_violation_per_start_in_warn_mode(
         self,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         start: MockType,
         violations: MockType,
     ) -> None:
-        make_blocker(EnforcementMode.WARN)
+        activate_blocker(EnforcementMode.WARN)
         process = multiprocessing.Process(target=print)
 
         process.start()
@@ -259,9 +259,9 @@ class DescribeProcessStartInterception:
 
     def it_names_a_process_without_a_target_by_its_class(
         self,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
     ) -> None:
-        make_blocker(EnforcementMode.STRICT)
+        activate_blocker(EnforcementMode.STRICT)
 
         with pytest.raises(SubprocessViolationError) as exc_info:
             multiprocessing.Process().start()
@@ -271,11 +271,11 @@ class DescribeProcessStartInterception:
     def it_passes_through_in_a_forked_child(
         self,
         mocker: MockerFixture,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         start: MockType,
         violations: MockType,
     ) -> None:
-        make_blocker(EnforcementMode.STRICT)
+        activate_blocker(EnforcementMode.STRICT)
         mocker.patch.object(process_adapter, '_getpid', return_value=os.getpid() + 1)
 
         multiprocessing.Process().start()
@@ -286,10 +286,10 @@ class DescribeProcessStartInterception:
     def it_stays_in_force_when_a_test_mocks_getpid(
         self,
         mocker: MockerFixture,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         start: MockType,
     ) -> None:
-        make_blocker(EnforcementMode.STRICT)
+        activate_blocker(EnforcementMode.STRICT)
         mocker.patch('os.getpid', return_value=os.getpid() + 1)
 
         with pytest.raises(SubprocessViolationError):
@@ -299,11 +299,11 @@ class DescribeProcessStartInterception:
 
     def it_passes_through_a_wrapper_kept_after_deactivation(
         self,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         start: MockType,
         violations: MockType,
     ) -> None:
-        blocker = make_blocker(EnforcementMode.STRICT)
+        blocker = activate_blocker(EnforcementMode.STRICT)
         kept = BaseProcess.start
         blocker.deactivate()
         process = multiprocessing.Process()
@@ -316,11 +316,11 @@ class DescribeProcessStartInterception:
     @pytest.mark.parametrize('restore', ['deactivate', 'reset'])
     def it_restores_the_original_start(
         self,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         start: MockType,
         restore: str,
     ) -> None:
-        blocker = make_blocker(EnforcementMode.STRICT)
+        blocker = activate_blocker(EnforcementMode.STRICT)
 
         getattr(blocker, restore)()
 
@@ -330,14 +330,14 @@ class DescribeProcessStartInterception:
         self,
         monkeypatch: pytest.MonkeyPatch,
         mocker: MockerFixture,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         start: MockType,
     ) -> None:
-        blocker = make_blocker(EnforcementMode.STRICT)
+        blocker = activate_blocker(EnforcementMode.STRICT)
         with monkeypatch.context() as patch:
             patch.setattr(BaseProcess, 'start', mocker.stub())
             blocker.deactivate()
-        make_blocker(EnforcementMode.STRICT)
+        activate_blocker(EnforcementMode.STRICT)
 
         blocker.deactivate()
 
@@ -345,11 +345,11 @@ class DescribeProcessStartInterception:
 
     def it_leaves_the_process_class_alone(
         self,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
     ) -> None:
         original = multiprocessing.Process
 
-        make_blocker(EnforcementMode.STRICT)
+        activate_blocker(EnforcementMode.STRICT)
 
         assert multiprocessing.Process is original
 
@@ -390,10 +390,10 @@ class DescribeProcessStartForLargerTests:
         self,
         monkeypatch: pytest.MonkeyPatch,
         mocker: MockerFixture,
-        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         start: MockType,
     ) -> None:
-        blocker = make_blocker(EnforcementMode.STRICT)
+        blocker = activate_blocker(EnforcementMode.STRICT)
         with monkeypatch.context() as patch:
             patch.setattr(BaseProcess, 'start', mocker.stub())
             blocker.deactivate()

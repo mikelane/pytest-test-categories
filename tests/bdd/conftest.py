@@ -28,10 +28,6 @@ if TYPE_CHECKING:
 _SIZE_TAGS = frozenset({'small', 'medium', 'large', 'xlarge'})
 
 
-# NOTE: BDD tests are no longer skipped - enforcement features are now implemented.
-# The hook below was removed after completing issues #213-#221.
-
-
 def pytest_bdd_apply_tag(tag: str, function: Callable[..., object]) -> bool | None:  # noqa: ARG001
     """Keep size tags from sizing the scenario itself.
 
