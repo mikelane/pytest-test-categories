@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
 from pytest_test_categories.adapters import worker_replacement
+from pytest_test_categories.adapters.filesystem import FilesystemPatchingBlocker
 from pytest_test_categories.adapters.worker_replacement import StdlibWorkerReplacement
+from pytest_test_categories.ports.filesystem import FilesystemOperation
+from pytest_test_categories.ports.network import EnforcementMode
+from pytest_test_categories.types import TestSize
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -104,3 +109,16 @@ class DescribeStdlibNames:
         calls = worker_replacement.code_pairs(((ParkedThread, 'run'), (None, 'run')))
 
         assert calls == frozenset()
+
+
+@pytest.mark.small
+class DescribeFilesystemAccessDuringAReplacement:
+    def it_allows_the_writes_that_start_the_new_worker(self, mocker: MockerFixture) -> None:
+        mocker.patch.object(StdlibWorkerReplacement, 'is_happening_here', autospec=True, return_value=True)
+        blocker = FilesystemPatchingBlocker()
+        blocker.activate(TestSize.SMALL, EnforcementMode.STRICT, frozenset())
+
+        allowed = blocker.check_access_allowed(Path('pipe'), FilesystemOperation.WRITE)
+
+        blocker.deactivate()
+        assert allowed is True

@@ -631,6 +631,19 @@ class DescribeFileDescriptorCalls:
 
         assert (exc_info.value.command, exc_info.value.command_args) == ('987654', ('-x',))
 
+    def it_leaves_an_operand_that_is_neither_a_path_nor_a_descriptor_to_the_function(
+        self,
+        mocker: MockerFixture,
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+    ) -> None:
+        execve = mocker.patch.object(os, 'execve', create=True)
+        _register_as_real(mocker, {'execve': execve})
+        activate_blocker(EnforcementMode.STRICT)
+
+        getattr(os, 'execve')(1.5, ['tool'], {})  # noqa: B009
+
+        execve.assert_called_once_with(1.5, ['tool'], {})
+
     def it_leaves_an_index_to_a_function_that_cannot_run_descriptors(
         self,
         mocker: MockerFixture,
