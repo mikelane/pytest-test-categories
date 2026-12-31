@@ -125,7 +125,8 @@ class NetworkAccessViolationError(HermeticityViolationError):
 
     Attributes:
         host: The attempted destination host.
-        port: The attempted destination port.
+        port: The attempted destination port. It is 0 for a lookup without a
+            numeric port.
         lookup_function: The socket function that attempted a DNS lookup, or
             None for a connection.
 
@@ -154,7 +155,7 @@ class NetworkAccessViolationError(HermeticityViolationError):
         self.port = port
         self.lookup_function = lookup_function
 
-        remediation = self._get_remediation(test_size)
+        remediation = self._get_remediation(test_size, lookup_function)
         what_happened = (
             f'Attempted network connection to {host}:{port}'
             if lookup_function is None
@@ -170,8 +171,14 @@ class NetworkAccessViolationError(HermeticityViolationError):
         )
 
     @staticmethod
-    def _get_remediation(test_size: TestSize) -> list[str]:
-        """Get remediation suggestions based on test size."""
+    def _get_remediation(test_size: TestSize, lookup_function: str | None) -> list[str]:
+        """Get remediation suggestions based on test size and what was attempted."""
+        if test_size == TestSize.SMALL and lookup_function is not None:
+            return [
+                f'Mock socket.{lookup_function} using pytest-mock (mocker.patch)',
+                'Use dependency injection to provide a fake resolver or client',
+                'Change test category to @pytest.mark.medium (if name resolution is required)',
+            ]
         if test_size == TestSize.SMALL:
             return [
                 'Mock the network call using responses, httpretty, or respx',

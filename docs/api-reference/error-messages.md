@@ -36,6 +36,8 @@ For a DNS lookup, the "What happened" line names the host and the `socket` funct
 Attempted DNS lookup of api.example.com via socket.gethostbyname
 ```
 
+The first suggestion for a lookup is to mock that function, for example `Mock socket.gethostbyname using pytest-mock (mocker.patch)`.
+
 **Example output:**
 
 ```
