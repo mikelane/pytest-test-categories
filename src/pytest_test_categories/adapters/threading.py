@@ -53,6 +53,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
+# The real class, so that a test mocking concurrent.futures.ThreadPoolExecutor does not
+# redirect where the initializer is patched and restored
+_ThreadPoolExecutor = concurrent.futures.ThreadPoolExecutor
+
+
 class ThreadPatchingMonitor(ThreadMonitorPort):
     """Production adapter that patches threading modules to monitor thread creation.
 
@@ -125,13 +130,11 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
         self.current_enforcement_mode = enforcement_mode
 
         object.__setattr__(self, '_original_thread_class', threading.Thread)
-        object.__setattr__(
-            self, '_original_thread_pool_executor_init', unwrap_leftover(concurrent.futures.ThreadPoolExecutor.__init__)
-        )
+        object.__setattr__(self, '_original_thread_pool_executor_init', unwrap_leftover(_ThreadPoolExecutor.__init__))
         object.__setattr__(self, '_original_process_pool_executor', concurrent.futures.ProcessPoolExecutor)
 
         threading.Thread = self._create_patched_thread_class()  # type: ignore[misc,assignment]
-        concurrent.futures.ThreadPoolExecutor.__init__ = self._create_patched_thread_pool_executor_init()  # type: ignore[method-assign]
+        _ThreadPoolExecutor.__init__ = self._create_patched_thread_pool_executor_init()  # type: ignore[method-assign]
         concurrent.futures.ProcessPoolExecutor = self._create_patched_process_pool_executor()  # type: ignore[misc,assignment]
 
     def _do_deactivate(self) -> None:
@@ -146,7 +149,7 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
 
         original_executor_init = object.__getattribute__(self, '_original_thread_pool_executor_init')
         if original_executor_init is not None:
-            concurrent.futures.ThreadPoolExecutor.__init__ = original_executor_init  # type: ignore[method-assign]
+            _ThreadPoolExecutor.__init__ = original_executor_init  # type: ignore[method-assign]
 
         original_process_executor = object.__getattribute__(self, '_original_process_pool_executor')
         if original_process_executor is not None:
@@ -183,7 +186,7 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
 
         original_executor_init = object.__getattribute__(self, '_original_thread_pool_executor_init')
         if original_executor_init is not None:
-            concurrent.futures.ThreadPoolExecutor.__init__ = original_executor_init  # type: ignore[method-assign]
+            _ThreadPoolExecutor.__init__ = original_executor_init  # type: ignore[method-assign]
             object.__setattr__(self, '_original_thread_pool_executor_init', None)
 
         original_process_executor = object.__getattribute__(self, '_original_process_pool_executor')

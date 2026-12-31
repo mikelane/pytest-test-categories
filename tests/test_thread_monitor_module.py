@@ -467,6 +467,36 @@ class DescribeLeftoverExecutorWrapper:
 
 
 @pytest.mark.medium
+class DescribeMockedThreadPoolExecutorClass:
+    @pytest.mark.parametrize('restore', ['deactivate', 'reset'])
+    def it_restores_the_real_initializer_when_the_class_is_mocked_during_a_test(
+        self, mocker: MockerFixture, restore: str
+    ) -> None:
+        real_class = concurrent.futures.ThreadPoolExecutor
+        before = real_class.__init__
+        monitor = ThreadPatchingMonitor()
+        monitor.activate(TestSize.SMALL, EnforcementMode.STRICT)
+        mocker.patch('concurrent.futures.ThreadPoolExecutor')
+
+        getattr(monitor, restore)()
+
+        assert (monitor.state, real_class.__init__) == (BlockerState.INACTIVE, before)
+
+    def it_activates_when_the_class_is_already_mocked(self, mocker: MockerFixture) -> None:
+        real_class = concurrent.futures.ThreadPoolExecutor
+        before = real_class.__init__
+        executor = mocker.patch('concurrent.futures.ThreadPoolExecutor')
+        monitor = ThreadPatchingMonitor()
+
+        monitor.activate(TestSize.SMALL, EnforcementMode.STRICT)
+        concurrent.futures.ThreadPoolExecutor(max_workers=2)
+        monitor.deactivate()
+
+        executor.assert_called_once_with(max_workers=2)
+        assert real_class.__init__ is before
+
+
+@pytest.mark.medium
 class DescribeWrappersKeptAfterASmallTest:
     def it_stays_silent_after_deactivation(self) -> None:
         monitor = ThreadPatchingMonitor()
