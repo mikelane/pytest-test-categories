@@ -87,10 +87,10 @@ def test_get_user():
 
 ### 2. DNS Lookups
 
-**Symptom**: A network violation that names a host, often with port 0 because a lookup has no port.
+**Symptom**: A network violation that reports a DNS lookup.
 
 ```
-Attempted network connection to example.com:0
+Attempted DNS lookup of example.com via socket.gethostbyname
 ```
 
 **Cause**: Small tests cannot resolve names, including `localhost`. The lookup may be indirect, for example through `socket.getfqdn`. Medium tests can resolve names.

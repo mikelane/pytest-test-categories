@@ -253,7 +253,7 @@ class SocketPatchingNetworkBlocker(NetworkBlockerPort):
 
     def _on_lookup_violation(self, name: str, host: str, port: int) -> None:
         details = f'Attempted DNS lookup of {host} via socket.{name}'
-        self._report_violation(details, host, port, self.current_test_nodeid)
+        self._report_violation(details, host, port, self.current_test_nodeid, lookup_function=name)
 
     def _do_deactivate(self) -> None:
         """Restore the original socket.socket class.
@@ -314,7 +314,14 @@ class SocketPatchingNetworkBlocker(NetworkBlockerPort):
         """
         self._report_violation(f'Attempted network connection to {host}:{port}', host, port, test_nodeid)
 
-    def _report_violation(self, details: str, host: str, port: int, test_nodeid: str) -> None:
+    def _report_violation(
+        self,
+        details: str,
+        host: str,
+        port: int,
+        test_nodeid: str,
+        lookup_function: str | None = None,
+    ) -> None:
         is_strict = self.current_enforcement_mode == EnforcementMode.STRICT
 
         # Record violation via callback if set
@@ -330,6 +337,7 @@ class SocketPatchingNetworkBlocker(NetworkBlockerPort):
                 test_nodeid=test_nodeid,
                 host=host,
                 port=port,
+                lookup_function=lookup_function,
             )
 
     def reset(self) -> None:

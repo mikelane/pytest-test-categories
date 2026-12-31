@@ -28,7 +28,13 @@ These errors occur when tests violate resource isolation rules based on their si
 
 **Exception:** `NetworkAccessViolationError`
 
-**When it occurs:** A small test attempts to make a network connection, or a medium test attempts to connect to a non-localhost address.
+**When it occurs:** A small test attempts to make a network connection or a DNS lookup, or a medium test attempts to connect to a non-localhost address.
+
+For a DNS lookup, the "What happened" line names the host and the `socket` function instead of a port:
+
+```
+Attempted DNS lookup of api.example.com via socket.gethostbyname
+```
 
 **Example output:**
 

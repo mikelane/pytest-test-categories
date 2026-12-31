@@ -98,6 +98,7 @@ class DescribeDnsLookupBlocking:
             getattr(socket, name)(*call_args)
 
         assert (exc_info.value.host, exc_info.value.port) == (host, port)
+        assert f'Attempted DNS lookup of {host} via socket.{name}' in str(exc_info.value)
         resolver[name].assert_not_called()
 
     @pytest.mark.parametrize(
@@ -292,7 +293,7 @@ class DescribeDnsLookupBlockingEndToEnd:
         )
 
         result.assert_outcomes(passed=3, failed=1)
-        result.stdout.fnmatch_lines(['*NetworkAccessViolationError*', '*example.com*'])
+        result.stdout.fnmatch_lines(['*Attempted DNS lookup of example.com via socket.gethostbyname*'])
 
 
 @pytest.mark.small

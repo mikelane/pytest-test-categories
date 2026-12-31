@@ -126,6 +126,8 @@ class NetworkAccessViolationError(HermeticityViolationError):
     Attributes:
         host: The attempted destination host.
         port: The attempted destination port.
+        lookup_function: The socket function that attempted a DNS lookup, or
+            None for a connection.
 
     """
 
@@ -135,6 +137,7 @@ class NetworkAccessViolationError(HermeticityViolationError):
         test_nodeid: str,
         host: str,
         port: int,
+        lookup_function: str | None = None,
     ) -> None:
         """Initialize a network access violation error.
 
@@ -143,13 +146,20 @@ class NetworkAccessViolationError(HermeticityViolationError):
             test_nodeid: The pytest node ID of the violating test.
             host: The attempted destination host.
             port: The attempted destination port.
+            lookup_function: The socket function that attempted a DNS lookup,
+                or None for a connection.
 
         """
         self.host = host
         self.port = port
+        self.lookup_function = lookup_function
 
         remediation = self._get_remediation(test_size)
-        what_happened = f'Attempted network connection to {host}:{port}'
+        what_happened = (
+            f'Attempted network connection to {host}:{port}'
+            if lookup_function is None
+            else f'Attempted DNS lookup of {host} via socket.{lookup_function}'
+        )
 
         super().__init__(
             test_size=test_size,
