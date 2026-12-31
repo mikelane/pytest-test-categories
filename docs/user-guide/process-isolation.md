@@ -105,7 +105,13 @@ In warn mode an `os.exec*` call is recorded and then proceeds, so it still repla
 
 The check happens when the process starts, so creating a `Process` without starting it is allowed. The violation names the worker, which for a pool, executor or manager is an internal function, so mock the pool, executor or manager that your code creates. Strict suites that use process pools in small tests may see new failures. In warn mode, a small test that starts a worker can also be reported as a filesystem violation, caused by `multiprocessing`'s own setup.
 
-A `multiprocessing.Pool` or `ProcessPoolExecutor` that already exists when the test body starts, for example one created by a fixture, may replace its workers (`maxtasksperchild`, `max_tasks_per_child`). The pool does that from a thread of its own, where a violation could not fail the test and would leave the pool hanging at shutdown, so neither the process start nor the pipe writes it needs are reported.
+A `multiprocessing.Pool` or `ProcessPoolExecutor` that already exists when the test body starts, for example one created by a fixture, may have its workers replaced (`maxtasksperchild`, `max_tasks_per_child`) when the pool does that from a thread of its own. There a violation could not fail the test and would leave the pool hanging at shutdown, so neither the process start nor the pipe writes it needs are reported.
+
+This does not cover a worker that the test body starts itself. `ProcessPoolExecutor.submit()` starts a worker, from the calling thread, when the executor has fewer than `max_workers` and knows of none that is idle, even if the executor was created by a fixture. That start is blocked. With `max_tasks_per_child`, whether `submit()` in the test body or the executor's own thread starts the replacement depends on timing, so the same test can pass on one run and fail on the next. To make such a test reliable:
+
+- submit the work in the fixture and only wait for the results in the test, or
+- drop `max_tasks_per_child`, use `max_workers=1` and have the fixture wait for one task, so that the only worker exists before the test body, or
+- mark the test `@pytest.mark.medium`.
 
 ### Spawn Interception
 
