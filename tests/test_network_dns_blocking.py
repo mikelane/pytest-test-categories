@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from pytest_test_categories.adapters import network as network_adapter
 from pytest_test_categories.adapters.network import SocketPatchingNetworkBlocker
 from pytest_test_categories.exceptions import NetworkAccessViolationError
 from pytest_test_categories.ports.network import EnforcementMode
@@ -58,6 +59,7 @@ def blocking(
         with monkeypatch.context() as patch:
             for name, stub in resolver.items():
                 patch.setattr(socket, name, stub)
+                patch.setitem(network_adapter.REAL_LOOKUPS, name, stub)
             blocker = SocketPatchingNetworkBlocker()
             blocker.violation_callback = violations
             blocker.current_test_nodeid = 'test_x.py::it_x'
@@ -300,12 +302,15 @@ class DescribeDnsLookupBlocking:
 STUB_RESOLVER_CONFTEST = """
 import socket
 
+from pytest_test_categories.adapters import network
+
 
 def stub_lookup(*args, **kwargs):
     return 'stubbed'
 
 
 socket.gethostbyname = stub_lookup
+network.REAL_LOOKUPS['gethostbyname'] = stub_lookup
 """
 
 LOOKUP_TEST_FILE = """
@@ -438,3 +443,62 @@ class DescribeLeftoverLookupWrappers:
             inner.deactivate()
 
             assert socket.getaddrinfo is outer
+
+
+FIXTURE_MOCKED_LOOKUP = """
+import socket
+
+import pytest
+
+
+@pytest.fixture
+def resolver(mocker):
+    return mocker.patch('socket.gethostbyname', return_value='192.0.2.1')
+
+
+@pytest.mark.small
+def it_uses_the_mocked_lookup(resolver):
+    assert socket.gethostbyname('example.com') == '192.0.2.1'
+"""
+
+
+@pytest.mark.medium
+class DescribeLookupsMockedByAFixture:
+    @pytest.mark.parametrize('mode', ['strict', 'warn'])
+    def it_keeps_the_mock_working(self, pytester: pytest.Pytester, mode: str) -> None:
+        pytester.makepyfile(test_lookups=FIXTURE_MOCKED_LOOKUP)
+        pytester.makeini('[pytest]\npython_functions = it_*\n')
+
+        result = pytester.runpytest_subprocess(
+            f'--test-categories-enforcement={mode}',
+            '--test-categories-distribution-enforcement=off',
+        )
+
+        result.assert_outcomes(passed=1)
+        result.stdout.no_fnmatch_line('*Network:*')
+
+
+@pytest.mark.small
+class DescribeLookupsReplacedBeforeActivation:
+    @pytest.mark.parametrize('name', LOOKUPS)
+    @pytest.mark.parametrize('mode', [EnforcementMode.STRICT, EnforcementMode.WARN])
+    def it_leaves_the_replacement_in_place(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+        violations: MockType,
+        mode: EnforcementMode,
+        name: str,
+    ) -> None:
+        replacement = mocker.MagicMock()
+        monkeypatch.setattr(socket, name, replacement)
+        blocker = SocketPatchingNetworkBlocker()
+        blocker.violation_callback = violations
+        blocker.activate(TestSize.SMALL, mode)
+
+        getattr(socket, name)('example.com', 80)
+        during = getattr(socket, name)
+        blocker.deactivate()
+
+        assert (during, getattr(socket, name)) == (replacement, replacement)
+        violations.assert_not_called()

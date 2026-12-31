@@ -40,7 +40,7 @@ from pydantic import Field
 
 from pytest_test_categories.adapters.patching import (
     mark_wrapper,
-    unwrap_leftover,
+    patchable_original,
 )
 from pytest_test_categories.ports.network import (
     BlockerState,
@@ -56,6 +56,7 @@ if TYPE_CHECKING:
 # The real class, so that a test mocking concurrent.futures.ThreadPoolExecutor does not
 # redirect where the initializer is patched and restored
 _ThreadPoolExecutor = concurrent.futures.ThreadPoolExecutor
+_REAL_EXECUTOR_INIT = _ThreadPoolExecutor.__init__
 
 
 class ThreadPatchingMonitor(ThreadMonitorPort):
@@ -130,12 +131,20 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
         self.current_enforcement_mode = enforcement_mode
 
         object.__setattr__(self, '_original_thread_class', threading.Thread)
-        object.__setattr__(self, '_original_thread_pool_executor_init', unwrap_leftover(_ThreadPoolExecutor.__init__))
+        object.__setattr__(
+            self,
+            '_original_thread_pool_executor_init',
+            patchable_original(_ThreadPoolExecutor.__init__, _REAL_EXECUTOR_INIT),
+        )
         object.__setattr__(self, '_original_process_pool_executor', concurrent.futures.ProcessPoolExecutor)
 
         threading.Thread = self._create_patched_thread_class()  # type: ignore[misc,assignment]
-        _ThreadPoolExecutor.__init__ = self._create_patched_thread_pool_executor_init()  # type: ignore[method-assign]
+        self._patch_executor_init()
         concurrent.futures.ProcessPoolExecutor = self._create_patched_process_pool_executor()  # type: ignore[misc,assignment]
+
+    def _patch_executor_init(self) -> None:
+        if object.__getattribute__(self, '_original_thread_pool_executor_init') is not None:
+            _ThreadPoolExecutor.__init__ = self._create_patched_thread_pool_executor_init()  # type: ignore[method-assign]
 
     def _do_deactivate(self) -> None:
         """Restore the original threading classes.

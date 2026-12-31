@@ -115,6 +115,8 @@ These calls contact no resolver and are allowed:
 
 `socket.create_connection` with a hostname looks the name up and then connects, so warn mode records two violations for it. References taken before the test starts (`from socket import gethostbyname`) and resolvers that bypass the `socket` module (`dnspython`, `pycares`) are not intercepted.
 
+Mocking a lookup works, both in the test and in a fixture. If a function has already been replaced when the test starts, for example by a fixture's mock, a `conftest.py` patch or another library, it is left alone and calls to it are not checked.
+
 ### Connection Interception
 
 When a test attempts to connect:

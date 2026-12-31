@@ -63,7 +63,7 @@ from pydantic import Field
 
 from pytest_test_categories.adapters.patching import (
     mark_wrapper,
-    unwrap_leftover,
+    patchable_original,
 )
 from pytest_test_categories.exceptions import SubprocessViolationError
 from pytest_test_categories.ports.network import (
@@ -122,6 +122,11 @@ def _describe_os_call(
     if name == 'execve' and isinstance(file, int):
         return str(file), arguments
     return None
+
+
+# Captured at import, before any test can have mocked them
+REAL_OS_FUNCTIONS: dict[str, Callable[..., Any]] = {name: getattr(os, name) for name in _OS_SIGNATURES}
+REAL_PROCESS_START: Callable[..., None] = BaseProcess.start
 
 
 class SubprocessPatchingBlocker(ProcessBlockerPort):
@@ -198,7 +203,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
         object.__setattr__(self, '_original_check_output', subprocess.check_output)
         object.__setattr__(self, '_original_os_system', os.system)
         object.__setattr__(self, '_original_os_popen', os.popen)
-        object.__setattr__(self, '_original_process_start', unwrap_leftover(BaseProcess.start))
+        object.__setattr__(self, '_original_process_start', patchable_original(BaseProcess.start, REAL_PROCESS_START))
 
         # Install patches
         subprocess.Popen = self._create_patched_popen()  # type: ignore[misc,assignment]
@@ -208,13 +213,20 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
         subprocess.check_output = self._create_patched_check_output()  # type: ignore[assignment]
         os.system = self._create_patched_os_system()  # type: ignore[assignment]
         os.popen = self._create_patched_os_popen()
-        BaseProcess.start = self._create_patched_process_start()  # type: ignore[method-assign]
+        self._patch_process_start()
         self._patch_os_process_functions()
+
+    def _patch_process_start(self) -> None:
+        if object.__getattribute__(self, '_original_process_start') is not None:
+            BaseProcess.start = self._create_patched_process_start()  # type: ignore[method-assign]
 
     def _patch_os_process_functions(self) -> None:
         """Wrap every os.exec* and os.spawn* function this platform provides."""
-        names = (*_EXEC_FUNCTIONS, *_SPAWN_FUNCTIONS)
-        originals = {name: unwrap_leftover(getattr(os, name)) for name in names if hasattr(os, name)}
+        originals = {
+            name: original
+            for name, real in REAL_OS_FUNCTIONS.items()
+            if hasattr(os, name) and (original := patchable_original(getattr(os, name), real)) is not None
+        }
         object.__setattr__(self, '_original_os_process_functions', originals)
         object.__setattr__(self, '_activation_pid', _getpid())
         for name, original in originals.items():

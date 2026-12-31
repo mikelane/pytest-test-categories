@@ -33,12 +33,39 @@ def unwrap_leftover(function: Callable[..., Any]) -> Callable[..., Any]:
     the owner has deactivated. Treating it as the original would nest one more
     wrapper for every such test.
 
+    The wrapper of an owner that is still active is kept.
+
+    """
+    record = _wrapper_record(function)
+    if record is None or record[1].state == BlockerState.ACTIVE:
+        return function
+    return unwrap_leftover(record[0])
+
+
+def patchable_original(function: Callable[..., Any], real: Callable[..., Any]) -> Callable[..., Any] | None:
+    """Return what a new wrapper around function should wrap, if anything.
+
+    A function that is no longer the real one, looking beneath our own wrappers,
+    has been replaced, usually by a test's mock. Wrapping it would report the
+    mock as the real thing, so it is left alone and None is returned.
+
+    """
+    original = unwrap_leftover(function)
+    return original if _beneath_wrappers(original) is real else None
+
+
+def _beneath_wrappers(function: Callable[..., Any]) -> Callable[..., Any]:
+    record = _wrapper_record(function)
+    return function if record is None else _beneath_wrappers(record[0])
+
+
+def _wrapper_record(function: Callable[..., Any]) -> tuple[Callable[..., Any], Any] | None:
+    """Return the original and owner of a patching wrapper.
+
     The wrapper is matched by identity, so a decorator that copied its attributes
-    is kept, as is the wrapper of an owner that is still active.
+    is not mistaken for it.
 
     """
     record: tuple[Any, Any, Any] = getattr(function, _WRAPPED_BY, (None, None, None))
     wrapper, original, owner = record
-    if wrapper is not function or owner.state == BlockerState.ACTIVE:
-        return function
-    return unwrap_leftover(original)
+    return (original, owner) if wrapper is function else None

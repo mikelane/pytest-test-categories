@@ -44,7 +44,7 @@ from pydantic import Field
 
 from pytest_test_categories.adapters.patching import (
     mark_wrapper,
-    unwrap_leftover,
+    patchable_original,
 )
 from pytest_test_categories.exceptions import NetworkAccessViolationError
 from pytest_test_categories.ports.network import (
@@ -146,6 +146,10 @@ def _lookup_target(name: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> 
         return None
 
 
+# Captured at import, before any test can have mocked them
+REAL_LOOKUPS: dict[str, Callable[..., Any]] = {name: getattr(socket, name) for name in _LOOKUP_TARGETS}
+
+
 class SocketPatchingNetworkBlocker(NetworkBlockerPort):
     """Production adapter that patches socket.socket to block network access.
 
@@ -208,7 +212,11 @@ class SocketPatchingNetworkBlocker(NetworkBlockerPort):
 
     def _patch_lookups(self) -> None:
         """Wrap the socket functions that consult a resolver."""
-        originals = {name: unwrap_leftover(getattr(socket, name)) for name in _LOOKUP_TARGETS}
+        originals = {
+            name: original
+            for name, real in REAL_LOOKUPS.items()
+            if (original := patchable_original(getattr(socket, name), real)) is not None
+        }
         object.__setattr__(self, '_original_lookups', originals)
         for name, original in originals.items():
             setattr(socket, name, self._create_patched_lookup(name, original))

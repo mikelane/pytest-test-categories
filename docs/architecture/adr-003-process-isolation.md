@@ -366,6 +366,7 @@ The `os` functions are built on top of one another, so each call is checked once
 
 - `os.posix_spawn`, `os.posix_spawnp` and `os.fork`
 - References taken before activation (`from os import execv`)
+- An `os.exec*`, `os.spawn*` or `BaseProcess.start` that was replaced after the plugin loaded, so that a test's mocks keep working
 
 ### Thread Safety Considerations
 

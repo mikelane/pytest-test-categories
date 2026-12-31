@@ -497,6 +497,20 @@ class DescribeMockedThreadPoolExecutorClass:
 
 
 @pytest.mark.medium
+class DescribeInitializerReplacedBeforeActivation:
+    @pytest.mark.parametrize('mode', [EnforcementMode.STRICT, EnforcementMode.WARN])
+    def it_leaves_the_replacement_in_place(self, mocker: MockerFixture, mode: EnforcementMode) -> None:
+        replacement = mocker.patch.object(concurrent.futures.ThreadPoolExecutor, '__init__', return_value=None)
+        monitor = ThreadPatchingMonitor()
+        monitor.activate(TestSize.SMALL, mode)
+
+        during = concurrent.futures.ThreadPoolExecutor.__init__
+        monitor.deactivate()
+
+        assert (during, concurrent.futures.ThreadPoolExecutor.__init__) == (replacement, replacement)
+
+
+@pytest.mark.medium
 class DescribeWrappersKeptAfterASmallTest:
     def it_stays_silent_after_deactivation(self) -> None:
         monitor = ThreadPatchingMonitor()

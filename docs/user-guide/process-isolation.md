@@ -348,6 +348,8 @@ def test_legacy_command(mocker):
     mock_system.assert_called_once()
 ```
 
+Mocking an `os.exec*` or `os.spawn*` function or a process's `start` method works, both in the test and in a fixture. If a function has already been replaced when the test starts, for example by a fixture's mock, a `conftest.py` patch or another library, it is left alone and calls to it are not checked.
+
 ### 7. Mock multiprocessing.Process
 
 For code using multiprocessing:

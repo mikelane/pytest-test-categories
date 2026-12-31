@@ -179,8 +179,8 @@ class DescribeExecAndSpawnEnforcementEndToEnd:
 
 @pytest.fixture
 def exec_primitives(mocker: MockerFixture) -> MockerFixture:
-    mocker.patch.object(os, 'execv', side_effect=FileNotFoundError)
-    mocker.patch.object(os, 'execve', side_effect=FileNotFoundError)
+    stubs = {name: mocker.patch.object(os, name, side_effect=FileNotFoundError) for name in ('execv', 'execve')}
+    mocker.patch.dict(process_adapter.REAL_OS_FUNCTIONS, stubs)
     return mocker
 
 
@@ -375,10 +375,11 @@ class DescribeExecInterception:
 class DescribeSpawnInterception:
     @pytest.fixture
     def spawn_primitives(self, mocker: MockerFixture) -> None:
-        mocker.patch.object(os, 'spawnv', create=True, return_value=0)
-        mocker.patch.object(os, 'spawnve', create=True, return_value=0)
-        mocker.patch.object(os, 'spawnvp', create=True, return_value=0)
-        mocker.patch.object(os, 'spawnvpe', create=True, return_value=0)
+        stubs = {
+            name: mocker.patch.object(os, name, create=True, return_value=0)
+            for name in ('spawnv', 'spawnve', 'spawnvp', 'spawnvpe')
+        }
+        mocker.patch.dict(process_adapter.REAL_OS_FUNCTIONS, stubs)
 
     @pytest.mark.parametrize(
         ('name', 'call_args'),
@@ -474,6 +475,7 @@ class DescribeMalformedAndUnusualCalls:
         keywords: dict[str, object],
     ) -> None:
         original = mocker.patch.object(os, name, side_effect=TypeError)
+        mocker.patch.dict(process_adapter.REAL_OS_FUNCTIONS, {name: original})
         make_blocker(EnforcementMode.STRICT)
 
         with pytest.raises(TypeError):
@@ -502,10 +504,33 @@ class DescribeMalformedAndUnusualCalls:
         command: str,
         arguments: tuple[str, ...],
     ) -> None:
-        mocker.patch.object(os, name)
+        mocker.patch.dict(process_adapter.REAL_OS_FUNCTIONS, {name: mocker.patch.object(os, name)})
         make_blocker(EnforcementMode.STRICT)
 
         with pytest.raises(SubprocessViolationError) as exc_info:
             getattr(os, name)(*call_args, **keywords)
 
         assert (exc_info.value.command, exc_info.value.command_args) == (command, arguments)
+
+
+@pytest.mark.medium
+class DescribeOsFunctionsReplacedBeforeActivation:
+    @pytest.mark.parametrize('name', ['execv', 'execvp', 'spawnv'])
+    @pytest.mark.parametrize('mode', [EnforcementMode.STRICT, EnforcementMode.WARN])
+    def it_leaves_the_replacement_in_place(
+        self,
+        mocker: MockerFixture,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        violations: MockType,
+        mode: EnforcementMode,
+        name: str,
+    ) -> None:
+        replacement = mocker.patch.object(os, name)
+        blocker = make_blocker(mode)
+
+        getattr(os, name)('tool', ['tool'])
+        during = getattr(os, name)
+        blocker.deactivate()
+
+        assert (during, getattr(os, name)) == (replacement, replacement)
+        violations.assert_not_called()

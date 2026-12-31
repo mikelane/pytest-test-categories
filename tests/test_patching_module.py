@@ -9,6 +9,7 @@ import pytest
 
 from pytest_test_categories.adapters.patching import (
     mark_wrapper,
+    patchable_original,
     unwrap_leftover,
 )
 from pytest_test_categories.ports.network import BlockerState
@@ -47,3 +48,31 @@ class DescribeUnwrapLeftover:
         decorated = functools.wraps(wrapper)(lambda: None)
 
         assert unwrap_leftover(decorated) is decorated
+
+
+def replacement() -> None:
+    pass
+
+
+@pytest.mark.small
+class DescribePatchableOriginal:
+    def it_offers_the_real_function(self) -> None:
+        assert patchable_original(original, real=original) is original
+
+    def it_leaves_a_replaced_function_alone(self) -> None:
+        assert patchable_original(replacement, real=original) is None
+
+    def it_offers_the_wrapper_of_an_active_owner_around_the_real_function(self) -> None:
+        wrapper = mark_wrapper(lambda: None, original, ACTIVE)
+
+        assert patchable_original(wrapper, real=original) is wrapper
+
+    def it_leaves_the_wrapper_of_an_active_owner_around_a_replacement_alone(self) -> None:
+        wrapper = mark_wrapper(lambda: None, replacement, ACTIVE)
+
+        assert patchable_original(wrapper, real=original) is None
+
+    def it_offers_the_real_function_beneath_a_leftover_wrapper(self) -> None:
+        wrapper = mark_wrapper(lambda: None, original, INACTIVE)
+
+        assert patchable_original(wrapper, real=original) is original

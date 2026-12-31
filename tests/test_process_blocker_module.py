@@ -25,6 +25,7 @@ from multiprocessing.process import BaseProcess
 import pytest
 from icontract import ViolationError
 
+from pytest_test_categories.adapters import process as process_adapter
 from pytest_test_categories.adapters.fake_process import FakeProcessBlocker
 from pytest_test_categories.adapters.process import SubprocessPatchingBlocker
 from pytest_test_categories.exceptions import SubprocessViolationError
@@ -741,7 +742,9 @@ class DescribeSubprocessPatchingBlockerBlocking:
     def it_blocks_multiprocessing_process_for_small_tests(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Verify patched multiprocessing.Process.start raises SubprocessViolationError for small tests."""
         # Stub the original start so that nothing can spawn
-        monkeypatch.setattr(BaseProcess, 'start', lambda self: None)  # noqa: ARG005
+        stub_start = lambda self: None  # noqa: ARG005, E731
+        monkeypatch.setattr(BaseProcess, 'start', stub_start)
+        monkeypatch.setattr(process_adapter, 'REAL_PROCESS_START', stub_start)
         blocker = SubprocessPatchingBlocker()
         blocker.activate(TestSize.SMALL, EnforcementMode.STRICT)
 

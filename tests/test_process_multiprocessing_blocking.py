@@ -205,7 +205,9 @@ class DescribeMultiprocessingEnforcementEndToEnd:
 
 @pytest.fixture
 def start(mocker: MockerFixture) -> MockType:
-    return mocker.patch.object(BaseProcess, 'start', autospec=True)
+    stub = mocker.patch.object(BaseProcess, 'start', autospec=True)
+    mocker.patch.object(process_adapter, 'REAL_PROCESS_START', stub)
+    return stub
 
 
 @pytest.fixture
@@ -329,3 +331,22 @@ class DescribeProcessStartInterception:
         make_blocker(EnforcementMode.STRICT)
 
         assert multiprocessing.Process is original
+
+
+@pytest.mark.medium
+class DescribeProcessStartReplacedBeforeActivation:
+    @pytest.mark.parametrize('mode', [EnforcementMode.STRICT, EnforcementMode.WARN])
+    def it_leaves_the_replacement_in_place(
+        self, mocker: MockerFixture, violations: MockType, mode: EnforcementMode
+    ) -> None:
+        replacement = mocker.patch.object(BaseProcess, 'start')
+        blocker = SubprocessPatchingBlocker()
+        blocker.violation_callback = violations
+        blocker.activate(TestSize.SMALL, mode)
+
+        multiprocessing.Process().start()
+        during = BaseProcess.start
+        blocker.deactivate()
+
+        assert (during, BaseProcess.start) == (replacement, replacement)
+        violations.assert_not_called()
