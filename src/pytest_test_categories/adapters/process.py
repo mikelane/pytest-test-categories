@@ -60,7 +60,7 @@ from typing import (
 
 from pydantic import Field
 
-from pytest_test_categories.adapters.network import (
+from pytest_test_categories.adapters.patching import (
     mark_wrapper,
     unwrap_leftover,
 )
