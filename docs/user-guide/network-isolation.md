@@ -106,7 +106,7 @@ A small test that looks up a name is making a network access, so strict mode fai
 
 These calls contact no resolver and are allowed:
 
-- `socket.gethostbyname` and `socket.getaddrinfo` with a numeric IP address (connecting to it is still a violation)
+- `socket.gethostbyname` and `socket.getaddrinfo` with a numeric IP address, including IPv4 shorthand such as `127.1` (connecting to it is still a violation)
 - `socket.getaddrinfo` with a host of `None` or the `AI_NUMERICHOST` flag
 - `socket.getnameinfo` with the `NI_NUMERICHOST` flag
 - `socket.gethostname`

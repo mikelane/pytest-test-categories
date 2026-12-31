@@ -72,6 +72,18 @@ def _is_address_literal(host: str) -> bool:
     try:
         ipaddress.ip_address(host)
     except ValueError:
+        return _is_legacy_ipv4(host)
+    return True
+
+
+def _is_legacy_ipv4(host: str) -> bool:
+    """Check for IPv4 shorthand such as 127.1, which needs no lookup."""
+    # inet_aton ignores whatever follows whitespace, but the resolver looks up the whole string
+    if any(character.isspace() for character in host):
+        return False
+    try:
+        socket.inet_aton(host)
+    except (OSError, ValueError):
         return False
     return True
 
