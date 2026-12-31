@@ -36,6 +36,7 @@ from pytest_test_categories.types import TestSize
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from types import ModuleType
 
     from pytest_mock import MockerFixture
 
@@ -576,6 +577,94 @@ class DescribeWrappersKeptAfterASmallTest:
             kept_init(executor, max_workers=1)
 
         assert caught == []
+
+
+PATCHED_CLASSES = [
+    pytest.param(threading, 'Thread', {'target': print}, id='Thread'),
+    pytest.param(concurrent.futures, 'ProcessPoolExecutor', {'max_workers': 1}, id='ProcessPoolExecutor'),
+]
+
+
+@pytest.mark.medium
+class DescribeThreadAndProcessPoolClassPatching:
+    @pytest.mark.parametrize(('module', 'name', 'arguments'), PATCHED_CLASSES)
+    def it_warns_once_after_a_test_that_mocked_the_class(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+        module: ModuleType,
+        name: str,
+        arguments: dict[str, object],
+    ) -> None:
+        monitor = ThreadPatchingMonitor()
+        monitor.activate(TestSize.SMALL, EnforcementMode.STRICT)
+        with monkeypatch.context() as patch:
+            patch.setattr(module, name, mocker.MagicMock())
+            monitor.deactivate()
+        monitor.activate(TestSize.SMALL, EnforcementMode.STRICT)
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            getattr(module, name)(**arguments)
+
+        monitor.deactivate()
+        assert len([warning for warning in caught if 'Small test' in str(warning.message)]) == 1
+
+    @pytest.mark.parametrize(('module', 'name', 'arguments'), PATCHED_CLASSES)
+    @pytest.mark.parametrize('mode', [EnforcementMode.STRICT, EnforcementMode.WARN])
+    @pytest.mark.parametrize('restore', ['deactivate', 'reset'])
+    def it_leaves_a_class_replaced_before_activation(  # noqa: PLR0913
+        self,
+        mocker: MockerFixture,
+        module: ModuleType,
+        name: str,
+        arguments: dict[str, object],
+        mode: EnforcementMode,
+        restore: str,
+    ) -> None:
+        replacement = mocker.patch.object(module, name)
+        monitor = ThreadPatchingMonitor()
+        monitor.activate(TestSize.SMALL, mode)
+
+        getattr(module, name)(**arguments)
+        during = getattr(module, name)
+        getattr(monitor, restore)()
+
+        assert (during, getattr(module, name)) == (replacement, replacement)
+
+    @pytest.mark.parametrize(('module', 'name', 'arguments'), PATCHED_CLASSES)
+    @pytest.mark.parametrize('size', [TestSize.MEDIUM, TestSize.LARGE])
+    def it_does_not_install_a_wrapper_for_larger_tests(
+        self,
+        module: ModuleType,
+        name: str,
+        arguments: dict[str, object],
+        size: TestSize,
+    ) -> None:
+        original = getattr(module, name)
+        monitor = ThreadPatchingMonitor()
+        monitor.activate(size, EnforcementMode.STRICT)
+
+        during = getattr(module, name)
+        monitor.deactivate()
+
+        assert during is original
+
+    def it_leaves_a_subclass_of_its_wrapper_that_a_test_installed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monitor = ThreadPatchingMonitor()
+        monitor.activate(TestSize.SMALL, EnforcementMode.STRICT)
+
+        class Subclass(threading.Thread):
+            pass
+
+        monitor.deactivate()
+        monkeypatch.setattr(threading, 'Thread', Subclass)
+        monitor.activate(TestSize.SMALL, EnforcementMode.STRICT)
+
+        during = threading.Thread
+        monitor.deactivate()
+
+        assert (during, threading.Thread) == (Subclass, Subclass)
 
 
 @pytest.mark.medium

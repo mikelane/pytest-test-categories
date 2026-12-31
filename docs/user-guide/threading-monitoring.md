@@ -460,7 +460,7 @@ def test_scheduled_task(mocker):
 
 ### "ThreadPoolExecutor warning even when mocked"
 
-The warning triggers on class instantiation. Mocking the class, in the test or in a fixture, replaces the instantiation and so avoids it. A `ThreadPoolExecutor.__init__` that has already been replaced when the test starts is left alone and not monitored.
+The warning triggers on class instantiation. Mocking the class, in the test or in a fixture, replaces the instantiation and so avoids it. A `threading.Thread`, `ProcessPoolExecutor` or `ThreadPoolExecutor.__init__` that has already been replaced when the test starts is left alone and not monitored.
 
 Ensure you're patching at the right level:
 
