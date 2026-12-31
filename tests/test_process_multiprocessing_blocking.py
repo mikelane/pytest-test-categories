@@ -215,7 +215,33 @@ def it_starts_a_process_from_a_thread(pool):
 """
 
 
+SLOWER_THAN_A_SMALL_TEST_MAY_BE_FILE = """
+import time
+
+import pytest
+
+
+@pytest.mark.small
+def it_takes_its_time():
+    time.sleep(1.1)
+"""
+
+
+# These inner tests check blocking, not speed, and on a busy machine a worker can take over a second
+# to start. The plugin reads the duration from the report, so replacing its timer would change nothing
+UNTIMED_CONFTEST = """
+import pytest
+
+
+@pytest.hookimpl(hookwrapper=True, trylast=True)
+def pytest_runtest_makereport():
+    report = (yield).get_result()
+    report.duration = 0.0
+"""
+
+
 def _run(pytester: pytest.Pytester, source: str, mode: str, timeout: float = 120) -> pytest.RunResult:
+    pytester.makeconftest(UNTIMED_CONFTEST)
     pytester.makepyfile(test_workers=source)
     pytester.makeini('[pytest]\npython_functions = it_*\n')
     return pytester.runpytest_subprocess(
@@ -227,6 +253,11 @@ def _run(pytester: pytest.Pytester, source: str, mode: str, timeout: float = 120
 
 @pytest.mark.medium
 class DescribeMultiprocessingEnforcementEndToEnd:
+    def it_does_not_time_the_inner_tests(self, pytester: pytest.Pytester) -> None:
+        result = _run(pytester, SLOWER_THAN_A_SMALL_TEST_MAY_BE_FILE, 'off')
+
+        result.assert_outcomes(passed=1)
+
     def it_blocks_every_worker_entry_point_without_leaving_workers(self, pytester: pytest.Pytester) -> None:
         result = _run(pytester, WORKERS.replace('SIZE', 'small'), 'strict')
 
