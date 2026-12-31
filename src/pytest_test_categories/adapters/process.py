@@ -91,6 +91,10 @@ OS_SIGNATURES = {
 }
 
 
+# The others raise or start nothing when given a file descriptor
+_DESCRIPTOR_FUNCTIONS = ('execle', 'execve', 'spawnle', 'spawnve')
+
+
 def _describe_os_call(
     name: str,
     args: tuple[Any, ...],
@@ -119,7 +123,7 @@ def _describe_os_call(
     arguments = tuple(os.fsdecode(arg) for arg in argv[1:])
     if isinstance(file, str | bytes | os.PathLike):
         return os.fsdecode(file), arguments
-    if name == 'execve' and isinstance(file, int):
+    if name in _DESCRIPTOR_FUNCTIONS and isinstance(file, int):
         return str(file), arguments
     return None
 

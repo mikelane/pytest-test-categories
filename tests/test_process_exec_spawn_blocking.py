@@ -595,3 +595,97 @@ class DescribeOsFunctionsForLargerTests:
         blocker.activate(TestSize.LARGE, EnforcementMode.STRICT)
 
         assert os.execv is original
+
+
+@pytest.mark.medium
+class DescribeFileDescriptorCalls:
+    @pytest.mark.parametrize(
+        ('name', 'call_args'),
+        [
+            ('execve', (987654, ['tool', '-x'], {})),
+            ('execle', (987654, 'tool', '-x', {})),
+            ('spawnve', (0, 987654, ['tool', '-x'], {})),
+            ('spawnle', (0, 987654, 'tool', '-x', {})),
+        ],
+    )
+    def it_reports_a_descriptor_that_the_function_can_run(
+        self,
+        mocker: MockerFixture,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        name: str,
+        call_args: tuple[object, ...],
+    ) -> None:
+        _register_as_real(mocker, {name: mocker.patch.object(os, name, create=True)})
+        make_blocker(EnforcementMode.STRICT)
+
+        with pytest.raises(SubprocessViolationError) as exc_info:
+            getattr(os, name)(*call_args)
+
+        assert (exc_info.value.method, exc_info.value.command, exc_info.value.command_args) == (
+            f'os.{name}',
+            '987654',
+            ('-x',),
+        )
+
+    @pytest.mark.parametrize(
+        ('name', 'call_args'),
+        [
+            ('execv', (987654, ['tool'])),
+            ('execl', (987654, 'tool')),
+            ('spawnv', (0, 987654, ['tool'])),
+            ('spawnvp', (0, 987654, ['tool'])),
+        ],
+    )
+    def it_leaves_a_descriptor_that_the_function_cannot_run(
+        self,
+        mocker: MockerFixture,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        violations: MockType,
+        name: str,
+        call_args: tuple[object, ...],
+    ) -> None:
+        original = mocker.patch.object(os, name, create=True)
+        _register_as_real(mocker, {name: original})
+        make_blocker(EnforcementMode.STRICT)
+
+        getattr(os, name)(*call_args)
+
+        original.assert_called_once_with(*call_args)
+        violations.assert_not_called()
+
+
+DESCRIPTOR_TEST_FILE = """
+import os
+import sys
+
+import pytest
+
+PYTHON_FD = os.open(sys.executable, os.O_RDONLY)
+os.set_inheritable(PYTHON_FD, True)
+
+
+@pytest.mark.small
+def it_replaces_the_process():
+    os.execle(PYTHON_FD, sys.executable, '-c', 'pass', dict(os.environ))
+
+
+@pytest.mark.small
+def it_runs_afterwards():
+    assert True
+"""
+
+
+@pytest.mark.medium
+class DescribeFileDescriptorEnforcementEndToEnd:
+    @pytest.mark.skipif(os.execve not in os.supports_fd, reason='os.execve does not accept a file descriptor')
+    def it_fails_an_exec_of_a_descriptor_and_keeps_running(self, pytester: pytest.Pytester) -> None:
+        pytester.makepyfile(test_descriptor=DESCRIPTOR_TEST_FILE)
+        pytester.makeini('[pytest]\npython_functions = it_*\n')
+
+        result = pytester.runpytest_subprocess(
+            '--test-categories-enforcement=strict',
+            '--test-categories-distribution-enforcement=off',
+        )
+
+        result.assert_outcomes(failed=1, passed=1)
+        result.stdout.fnmatch_lines(['*Attempted os.execle: *'])

@@ -96,6 +96,8 @@ The following process spawning entry points are intercepted:
 - `os.spawn*` - Spawn a process (`spawnl`, `spawnv` and their variants, where the platform provides them)
 - `os.exec*` - Replace the current process (`execl`, `execv` and their variants)
 
+`execle`, `execve`, `spawnle` and `spawnve` also run a file descriptor on platforms that support it, such as Linux, and those calls are blocked too.
+
 In warn mode an `os.exec*` call is recorded and then proceeds, so it still replaces the pytest process: the run ends there and the recorded warning is lost. Only strict mode keeps the run alive.
 
 **multiprocessing module:**
