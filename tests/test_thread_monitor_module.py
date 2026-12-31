@@ -35,6 +35,8 @@ from pytest_test_categories.ports.threading import (
 from pytest_test_categories.types import TestSize
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from pytest_mock import MockerFixture
 
 
@@ -574,6 +576,29 @@ class DescribeWrappersKeptAfterASmallTest:
             kept_init(executor, max_workers=1)
 
         assert caught == []
+
+
+@pytest.mark.medium
+class DescribeThreadWarningLocation:
+    @pytest.mark.parametrize(
+        'create',
+        [
+            pytest.param(lambda: threading.Thread(target=print), id='Thread'),
+            pytest.param(lambda: threading.Timer(1, print), id='Timer'),
+            pytest.param(lambda: concurrent.futures.ThreadPoolExecutor(max_workers=1), id='ThreadPoolExecutor'),
+            pytest.param(lambda: concurrent.futures.ProcessPoolExecutor(max_workers=1), id='ProcessPoolExecutor'),
+        ],
+    )
+    def it_points_at_the_line_creating_the_thread(self, create: Callable[[], object]) -> None:
+        monitor = ThreadPatchingMonitor()
+        monitor.activate(TestSize.SMALL, EnforcementMode.WARN)
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            create()
+
+        monitor.deactivate()
+        assert (caught[0].filename, caught[0].lineno) == (__file__, create.__code__.co_firstlineno)
 
 
 @pytest.mark.medium

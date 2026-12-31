@@ -32,6 +32,7 @@ See Also:
 from __future__ import annotations
 
 import concurrent.futures
+import inspect
 import threading
 import warnings
 from typing import TYPE_CHECKING
@@ -57,6 +58,24 @@ if TYPE_CHECKING:
 # redirect where the initializer is patched and restored
 _ThreadPoolExecutor = concurrent.futures.ThreadPoolExecutor
 _REAL_EXECUTOR_INIT = _ThreadPoolExecutor.__init__
+
+
+# Frames in these modules are part of creating a thread, not the code that asked for one
+_THREAD_CREATING_MODULES = (__name__, 'threading')
+
+
+def _stacklevel_of_thread_creator() -> int:
+    """Return the warnings stacklevel that, used by our caller, points at the code creating the thread.
+
+    The depth varies: threading.Timer, for one, adds a frame of its own.
+
+    """
+    frame = inspect.currentframe()
+    level = 0
+    while frame is not None and frame.f_globals.get('__name__') in _THREAD_CREATING_MODULES:
+        frame = frame.f_back
+        level += 1
+    return level
 
 
 class ThreadPatchingMonitor(ThreadMonitorPort):
@@ -183,7 +202,7 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
                 f'Small tests should be single-threaded for determinism. '
                 f'Consider using @pytest.mark.medium if concurrency testing is required.'
             )
-            warnings.warn(warning_msg, stacklevel=4)
+            warnings.warn(warning_msg, stacklevel=_stacklevel_of_thread_creator())
 
     def reset(self) -> None:
         """Reset monitor to initial state, restoring original threading classes.

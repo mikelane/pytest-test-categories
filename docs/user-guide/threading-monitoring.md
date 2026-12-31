@@ -105,7 +105,7 @@ When a small test creates a thread:
 
 1. The monitor intercepts the Thread/Executor constructor (`ThreadPoolExecutor` is also seen when it was imported before the test started)
 2. It checks if the current test is marked as `small`
-3. For small tests, it emits a pytest warning
+3. For small tests, it emits a pytest warning, reported at the line that creates the thread or executor
 4. The thread is **allowed to continue** (not blocked)
 
 ### Warning Format
