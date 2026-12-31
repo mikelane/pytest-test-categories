@@ -86,7 +86,7 @@ _EXEC_FUNCTIONS = ('execl', 'execle', 'execlp', 'execlpe', 'execv', 'execve', 'e
 _SPAWN_FUNCTIONS = ('spawnl', 'spawnle', 'spawnlp', 'spawnlpe', 'spawnv', 'spawnve', 'spawnvp', 'spawnvpe')
 
 
-_OS_SIGNATURES = {
+OS_SIGNATURES = {
     name: inspect.signature(getattr(os, name)) for name in (*_EXEC_FUNCTIONS, *_SPAWN_FUNCTIONS) if hasattr(os, name)
 }
 
@@ -106,7 +106,7 @@ def _describe_os_call(
     if not (args or kwargs):
         return name, ()
     try:
-        operands = _OS_SIGNATURES[name].bind(*args, **kwargs).arguments
+        operands = OS_SIGNATURES[name].bind(*args, **kwargs).arguments
     except TypeError:
         return None
     file = operands.get('path', operands.get('file'))
@@ -125,7 +125,7 @@ def _describe_os_call(
 
 
 # Captured at import, before any test can have mocked them
-REAL_OS_FUNCTIONS: dict[str, Callable[..., Any]] = {name: getattr(os, name) for name in _OS_SIGNATURES}
+REAL_OS_FUNCTIONS: dict[str, Callable[..., Any]] = {name: getattr(os, name) for name in OS_SIGNATURES}
 REAL_PROCESS_START: Callable[..., None] = BaseProcess.start
 
 

@@ -10,6 +10,7 @@ S606 is suppressed because calling these functions is the behavior under test.
 
 from __future__ import annotations
 
+import inspect
 import os
 from typing import TYPE_CHECKING
 
@@ -175,6 +176,28 @@ class DescribeExecAndSpawnEnforcementEndToEnd:
         result = pytester.runpytest_subprocess('--test-categories-distribution-enforcement=off')
 
         result.assert_outcomes(passed=1)
+
+
+def _spawnv_parameters(mode: int, file: str, args: list[str]) -> None:
+    pass
+
+
+def _spawnve_parameters(mode: int, file: str, args: list[str], env: dict[str, str]) -> None:
+    pass
+
+
+# Pinned because a platform may lack these, or name their parameters differently
+POSIX_SPAWN_SIGNATURES = {
+    'spawnv': inspect.signature(_spawnv_parameters),
+    'spawnve': inspect.signature(_spawnve_parameters),
+    'spawnvp': inspect.signature(_spawnv_parameters),
+    'spawnvpe': inspect.signature(_spawnve_parameters),
+}
+
+
+def _register_as_real(mocker: MockerFixture, stubs: dict[str, MockType]) -> None:
+    mocker.patch.dict(process_adapter.REAL_OS_FUNCTIONS, stubs)
+    mocker.patch.dict(process_adapter.OS_SIGNATURES, POSIX_SPAWN_SIGNATURES)
 
 
 @pytest.fixture
@@ -379,7 +402,7 @@ class DescribeSpawnInterception:
             name: mocker.patch.object(os, name, create=True, return_value=0)
             for name in ('spawnv', 'spawnve', 'spawnvp', 'spawnvpe')
         }
-        mocker.patch.dict(process_adapter.REAL_OS_FUNCTIONS, stubs)
+        _register_as_real(mocker, stubs)
 
     @pytest.mark.parametrize(
         ('name', 'call_args'),
@@ -504,7 +527,7 @@ class DescribeMalformedAndUnusualCalls:
         command: str,
         arguments: tuple[str, ...],
     ) -> None:
-        mocker.patch.dict(process_adapter.REAL_OS_FUNCTIONS, {name: mocker.patch.object(os, name)})
+        _register_as_real(mocker, {name: mocker.patch.object(os, name)})
         make_blocker(EnforcementMode.STRICT)
 
         with pytest.raises(SubprocessViolationError) as exc_info:
