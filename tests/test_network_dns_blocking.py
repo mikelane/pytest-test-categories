@@ -284,6 +284,22 @@ class DescribeDnsLookupBlocking:
         resolver['gethostbyname'].assert_called_once_with('example.com')
         violations.assert_not_called()
 
+    @pytest.mark.parametrize(
+        ('name', 'call_args'),
+        [
+            ('getaddrinfo', ('<broadcast>', 80)),
+            ('getaddrinfo', (b'<broadcast>', 80)),
+        ],
+    )
+    def it_blocks_a_broadcast_alias_that_the_resolver_would_look_up(
+        self,
+        blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+        name: str,
+        call_args: tuple[object, ...],
+    ) -> None:
+        with blocking(EnforcementMode.STRICT), pytest.raises(NetworkAccessViolationError):
+            getattr(socket, name)(*call_args)
+
     @pytest.mark.parametrize('host', ['127.0.0.1 foo', '127.1 example.com', '127.0.0.1\x00.example.com'])
     def it_blocks_a_name_that_only_starts_with_an_address(
         self,

@@ -60,7 +60,6 @@ if TYPE_CHECKING:
 
 _Host = str | bytes | bytearray
 
-_HOSTS_NEEDING_NO_RESOLVER = ('', '<broadcast>')
 _SOCKADDR_LENGTHS = range(2, 5)
 
 
@@ -93,14 +92,17 @@ def _resolvable_host(host: object) -> str | None:
     if not isinstance(host, _Host):
         return None
     name = _host_name(host)
-    if name in _HOSTS_NEEDING_NO_RESOLVER or _is_address_literal(name):
+    if not name or _is_address_literal(name):
         return None
     return name
 
 
 def _gethostbyname_target(host: object, /) -> tuple[str, int] | None:
     name = _resolvable_host(host)
-    return None if name is None else (name, 0)
+    # gethostbyname alone translates this alias itself
+    if name is None or name == '<broadcast>':
+        return None
+    return name, 0
 
 
 def _reverse_resolving_target(host: object, /) -> tuple[str, int] | None:
