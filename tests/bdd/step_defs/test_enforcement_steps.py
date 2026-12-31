@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
 from pytest_bdd import (
     given,
     parsers,
@@ -32,6 +33,10 @@ if TYPE_CHECKING:
 
 # Load all enforcement scenarios
 # Using relative paths from this file's location
+# Scenarios run pytester in this process, so whatever their own size patches is what the inner
+# test finds already patched. Only a large test leaves the inner test's network unpatched
+pytestmark = pytest.mark.large
+
 scenarios('enforcement/sleep_enforcement.feature')
 scenarios('enforcement/subprocess_enforcement.feature')
 scenarios('enforcement/threading_enforcement.feature')
