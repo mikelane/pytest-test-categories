@@ -55,11 +55,11 @@ if TYPE_CHECKING:
     from types import FrameType
 
 
-# Captured at import, before any test can have mocked them. The initializer is patched on
-# this class, so that mocking concurrent.futures.ThreadPoolExecutor does not redirect it.
 # Bound at import: a test may mock these, and the check runs while its mocks are in place
 _getframe = sys._getframe  # noqa: SLF001
 
+# Captured at import, before any test can have mocked them. The initializer is patched on
+# this class, so that mocking concurrent.futures.ThreadPoolExecutor does not redirect it.
 _REAL_THREAD = threading.Thread
 _REAL_PROCESS_POOL_EXECUTOR = concurrent.futures.ProcessPoolExecutor
 _ThreadPoolExecutor = concurrent.futures.ThreadPoolExecutor
