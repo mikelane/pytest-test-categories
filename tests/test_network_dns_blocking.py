@@ -133,7 +133,33 @@ class DescribeDnsLookupBlocking:
         ('name', 'call_args'),
         [
             ('gethostbyname', (None,)),
+            ('gethostbyname', ()),
+            ('gethostbyname', ('example.com', 'extra')),
+            ('gethostbyname_ex', ()),
+            ('gethostbyname_ex', ('example.com', 'extra')),
+            ('gethostbyname_ex', (1,)),
+            ('gethostbyaddr', ()),
+            ('gethostbyaddr', ('93.184.216.34', 'extra')),
+            ('gethostbyaddr', (None,)),
+            ('getaddrinfo', ()),
+            ('getaddrinfo', ('example.com',)),
+            ('getaddrinfo', (1, 80)),
+            ('getaddrinfo', ('example.com', 1.5)),
+            ('getaddrinfo', ('example.com', 80, 'family')),
+            ('getaddrinfo', ('example.com', 80, 0, 'type')),
+            ('getaddrinfo', ('example.com', 80, 0, 0, 'proto')),
+            ('getaddrinfo', ('example.com', 80, 0, 0, 0, 'flags')),
+            ('getaddrinfo', ('example.com', 80, 0, 0, 0, 0, 'extra')),
             ('getnameinfo', ('not-a-sockaddr', 0)),
+            ('getnameinfo', ()),
+            ('getnameinfo', (('93.184.216.34', 80),)),
+            ('getnameinfo', ((), 0)),
+            ('getnameinfo', (('93.184.216.34',), 0)),
+            ('getnameinfo', (('93.184.216.34', 80, 0, 0, 0), 0)),
+            ('getnameinfo', ((1, 80), 0)),
+            ('getnameinfo', (('93.184.216.34', 'http'), 0)),
+            ('getnameinfo', (('93.184.216.34', 80), 'flags')),
+            ('getnameinfo', (('93.184.216.34', 80), 0, 'extra')),
         ],
     )
     def it_leaves_invalid_arguments_to_the_resolver_to_reject(
@@ -147,6 +173,38 @@ class DescribeDnsLookupBlocking:
             getattr(socket, name)(*call_args)
 
         resolver[name].assert_called_once_with(*call_args)
+
+    @pytest.mark.parametrize(
+        ('name', 'keywords'),
+        [
+            ('gethostbyname', {'host': 'example.com'}),
+            ('getaddrinfo', {'host': 'example.com', 'port': 80, 'unknown': 1}),
+        ],
+    )
+    def it_leaves_unexpected_keywords_to_the_resolver_to_reject(
+        self,
+        blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+        resolver: dict[str, MockType],
+        name: str,
+        keywords: dict[str, object],
+    ) -> None:
+        with blocking(EnforcementMode.STRICT):
+            getattr(socket, name)(**keywords)
+
+        resolver[name].assert_called_once_with(**keywords)
+
+    @pytest.mark.parametrize(
+        'sockaddr',
+        [(), ('93.184.216.34',)],
+    )
+    def it_lets_python_report_a_malformed_address(self, sockaddr: tuple[str, ...]) -> None:
+        blocker = SocketPatchingNetworkBlocker()
+        blocker.activate(TestSize.SMALL, EnforcementMode.STRICT)
+
+        with pytest.raises(TypeError):
+            socket.getnameinfo(sockaddr, 0)  # type: ignore[arg-type]
+
+        blocker.deactivate()
 
     def it_records_one_violation_and_returns_the_result_in_warn_mode(
         self,

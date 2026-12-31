@@ -33,6 +33,7 @@ See Also:
 from __future__ import annotations
 
 import ipaddress
+import operator
 import socket
 from typing import (
     TYPE_CHECKING,
@@ -60,6 +61,7 @@ if TYPE_CHECKING:
 _Host = str | bytes | bytearray
 
 _HOSTS_NEEDING_NO_RESOLVER = ('', '<broadcast>')
+_SOCKADDR_LENGTHS = range(2, 5)
 
 
 def _host_name(host: _Host) -> str:
@@ -84,34 +86,42 @@ def _resolvable_host(host: object) -> str | None:
     return name
 
 
-def _gethostbyname_target(host: object) -> tuple[str, int] | None:
+def _gethostbyname_target(host: object, /) -> tuple[str, int] | None:
     name = _resolvable_host(host)
     return None if name is None else (name, 0)
 
 
-def _reverse_resolving_target(host: object) -> tuple[str, int] | None:
+def _reverse_resolving_target(host: object, /) -> tuple[str, int] | None:
     """Describe gethostbyname_ex and gethostbyaddr, which resolve even numeric addresses."""
     return (_host_name(host), 0) if isinstance(host, _Host) else None
 
 
 def _getaddrinfo_target(  # noqa: PLR0913 - mirrors socket.getaddrinfo
     host: object,
-    port: object = None,
-    family: int = 0,  # noqa: ARG001
-    type: int = 0,  # noqa: A002, ARG001
-    proto: int = 0,  # noqa: ARG001
+    port: object,
+    family: int = 0,
+    type: int = 0,  # noqa: A002
+    proto: int = 0,
     flags: int = 0,
 ) -> tuple[str, int] | None:
+    if not isinstance(port, int | str | bytes | None):
+        return None
+    for number in (family, type, proto, flags):
+        operator.index(number)
     name = _resolvable_host(host)
     if name is None or flags & socket.AI_NUMERICHOST:
         return None
     return name, port if isinstance(port, int) else 0
 
 
-def _getnameinfo_target(sockaddr: object, flags: int = 0) -> tuple[str, int] | None:
-    if not isinstance(sockaddr, tuple) or flags & socket.NI_NUMERICHOST:
+def _getnameinfo_target(sockaddr: object, flags: int, /) -> tuple[str, int] | None:
+    if not isinstance(sockaddr, tuple) or len(sockaddr) not in _SOCKADDR_LENGTHS:
         return None
-    return str(sockaddr[0]), sockaddr[1]
+    host, *numbers = sockaddr
+    port, *_ = [operator.index(number) for number in numbers]
+    if not isinstance(host, str) or operator.index(flags) & socket.NI_NUMERICHOST:
+        return None
+    return host, port
 
 
 _LOOKUP_TARGETS: dict[str, Callable[..., tuple[str, int] | None]] = {
@@ -121,6 +131,19 @@ _LOOKUP_TARGETS: dict[str, Callable[..., tuple[str, int] | None]] = {
     'gethostbyaddr': _reverse_resolving_target,
     'getnameinfo': _getnameinfo_target,
 }
+
+
+def _lookup_target(name: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> tuple[str, int] | None:
+    """Return the host and port a lookup would resolve, if it would consult a resolver.
+
+    Arguments the real function rejects with a TypeError resolve nothing, so they
+    are left for it to report.
+
+    """
+    try:
+        return _LOOKUP_TARGETS[name](*args, **kwargs)
+    except TypeError:
+        return None
 
 
 class SocketPatchingNetworkBlocker(NetworkBlockerPort):
@@ -207,7 +230,7 @@ class SocketPatchingNetworkBlocker(NetworkBlockerPort):
         def patched_lookup(*args: Any, **kwargs: Any) -> Any:  # noqa: ANN401
             """Check permissions then delegate to the actual lookup."""
             if blocker._blocks_lookups():  # noqa: SLF001
-                target = _LOOKUP_TARGETS[name](*args, **kwargs)
+                target = _lookup_target(name, args, kwargs)
                 if target is not None:
                     blocker._on_lookup_violation(name, *target)  # noqa: SLF001
 
