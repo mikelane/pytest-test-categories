@@ -34,6 +34,7 @@ from __future__ import annotations
 import concurrent.futures
 import threading
 import warnings
+from typing import TYPE_CHECKING
 
 from pydantic import Field
 
@@ -41,12 +42,16 @@ from pytest_test_categories.ports.network import EnforcementMode
 from pytest_test_categories.ports.threading import ThreadMonitorPort
 from pytest_test_categories.types import TestSize
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 
 class ThreadPatchingMonitor(ThreadMonitorPort):
     """Production adapter that patches threading modules to monitor thread creation.
 
     This adapter intercepts thread creation by replacing threading.Thread and
-    concurrent.futures executors with wrapper classes that emit warnings.
+    ProcessPoolExecutor with wrapper classes, and ThreadPoolExecutor's initializer
+    with a wrapper, all of which emit warnings.
 
     The patching is reversible - deactivate() restores the original classes.
 
@@ -77,7 +82,7 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
     def model_post_init(self, context: object, /) -> None:  # noqa: ARG002
         """Initialize post-Pydantic setup, storing reference to original classes."""
         object.__setattr__(self, '_original_thread_class', None)
-        object.__setattr__(self, '_original_thread_pool_executor', None)
+        object.__setattr__(self, '_original_thread_pool_executor_init', None)
         object.__setattr__(self, '_original_process_pool_executor', None)
 
     @property
@@ -97,7 +102,7 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
 
         Installs wrapper classes for:
         - threading.Thread (Timer inherits from Thread so is covered)
-        - concurrent.futures.ThreadPoolExecutor
+        - concurrent.futures.ThreadPoolExecutor.__init__
         - concurrent.futures.ProcessPoolExecutor
 
         Note: We don't patch Timer separately because it inherits from Thread.
@@ -113,11 +118,11 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
         self.current_enforcement_mode = enforcement_mode
 
         object.__setattr__(self, '_original_thread_class', threading.Thread)
-        object.__setattr__(self, '_original_thread_pool_executor', concurrent.futures.ThreadPoolExecutor)
+        object.__setattr__(self, '_original_thread_pool_executor_init', concurrent.futures.ThreadPoolExecutor.__init__)
         object.__setattr__(self, '_original_process_pool_executor', concurrent.futures.ProcessPoolExecutor)
 
         threading.Thread = self._create_patched_thread_class()  # type: ignore[misc,assignment]
-        concurrent.futures.ThreadPoolExecutor = self._create_patched_thread_pool_executor()  # type: ignore[misc,assignment]
+        concurrent.futures.ThreadPoolExecutor.__init__ = self._create_patched_thread_pool_executor_init()  # type: ignore[method-assign]
         concurrent.futures.ProcessPoolExecutor = self._create_patched_process_pool_executor()  # type: ignore[misc,assignment]
 
     def _do_deactivate(self) -> None:
@@ -130,9 +135,9 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
         if original_thread is not None:
             threading.Thread = original_thread  # type: ignore[misc]
 
-        original_executor = object.__getattribute__(self, '_original_thread_pool_executor')
-        if original_executor is not None:
-            concurrent.futures.ThreadPoolExecutor = original_executor  # type: ignore[misc]
+        original_executor_init = object.__getattribute__(self, '_original_thread_pool_executor_init')
+        if original_executor_init is not None:
+            concurrent.futures.ThreadPoolExecutor.__init__ = original_executor_init  # type: ignore[method-assign]
 
         original_process_executor = object.__getattribute__(self, '_original_process_pool_executor')
         if original_process_executor is not None:
@@ -141,12 +146,14 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
     def _do_on_thread_creation(self, thread_type: str, test_nodeid: str) -> None:
         """Emit a pytest warning for thread creation in small tests.
 
+        Strict mode warns too: threads are monitored, never blocked.
+
         Args:
             thread_type: The type of thread being created.
             test_nodeid: The pytest node ID of the test creating the thread.
 
         """
-        if self.current_test_size == TestSize.SMALL and self.current_enforcement_mode == EnforcementMode.WARN:
+        if self.current_test_size == TestSize.SMALL and self.current_enforcement_mode != EnforcementMode.OFF:
             warning_msg = (
                 f"Small test '{test_nodeid}' uses {thread_type}. "
                 f'Small tests should be single-threaded for determinism. '
@@ -165,10 +172,10 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
             threading.Thread = original_thread  # type: ignore[misc]
             object.__setattr__(self, '_original_thread_class', None)
 
-        original_executor = object.__getattribute__(self, '_original_thread_pool_executor')
-        if original_executor is not None:
-            concurrent.futures.ThreadPoolExecutor = original_executor  # type: ignore[misc]
-            object.__setattr__(self, '_original_thread_pool_executor', None)
+        original_executor_init = object.__getattribute__(self, '_original_thread_pool_executor_init')
+        if original_executor_init is not None:
+            concurrent.futures.ThreadPoolExecutor.__init__ = original_executor_init  # type: ignore[method-assign]
+            object.__setattr__(self, '_original_thread_pool_executor_init', None)
 
         original_process_executor = object.__getattribute__(self, '_original_process_pool_executor')
         if original_process_executor is not None:
@@ -207,28 +214,28 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
 
         return MonitoringThread
 
-    def _create_patched_thread_pool_executor(self) -> type:
-        """Create a ThreadPoolExecutor class that emits warnings on creation.
+    def _create_patched_thread_pool_executor_init(self) -> Callable[..., None]:
+        """Create a ThreadPoolExecutor initializer that emits warnings.
+
+        The initializer is patched instead of the class so that executors are also
+        seen when the class was imported before the test started.
 
         Returns:
-            A ThreadPoolExecutor subclass that monitors creation for small tests.
+            A replacement __init__ that monitors creation for small tests.
 
         """
         monitor = self
-        original_executor = object.__getattribute__(self, '_original_thread_pool_executor')
+        original_init = object.__getattribute__(self, '_original_thread_pool_executor_init')
 
-        class MonitoringThreadPoolExecutor(original_executor):  # type: ignore[valid-type,misc]
-            """ThreadPoolExecutor wrapper that emits warnings for small tests."""
+        def monitored_init(executor: object, *args: object, **kwargs: object) -> None:
+            """Initialize executor and emit warning if monitoring small tests."""
+            if monitor.is_monitoring:
+                monitor._do_on_thread_creation(  # noqa: SLF001
+                    'concurrent.futures.ThreadPoolExecutor', monitor.current_test_nodeid
+                )
+            original_init(executor, *args, **kwargs)
 
-            def __init__(self, *args: object, **kwargs: object) -> None:
-                """Initialize executor and emit warning if monitoring small tests."""
-                if monitor.is_monitoring:
-                    monitor._do_on_thread_creation(  # noqa: SLF001
-                        'concurrent.futures.ThreadPoolExecutor', monitor.current_test_nodeid
-                    )
-                super().__init__(*args, **kwargs)
-
-        return MonitoringThreadPoolExecutor
+        return monitored_init
 
     def _create_patched_process_pool_executor(self) -> type:
         """Create a ProcessPoolExecutor class that emits warnings on creation.

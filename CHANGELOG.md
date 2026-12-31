@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Warn about threads created by small tests in strict mode, as warn mode already did. Strict suites may see new thread warnings, and suites run with `-W error` will fail on them; the threading guide shows the `filterwarnings` suppression (#268)
 - Block the `os.exec*` and `os.spawn*` families for small tests. A small test calling `os.execv` under `--test-categories-enforcement=strict` replaced the pytest process, ending the run with the new program's exit code and no summary. These calls now raise `SubprocessViolationError`. In warn mode an `os.exec*` call is recorded and still replaces the process (#265)
 
 ## v1.2.2 (2026-09-13)

@@ -14,6 +14,10 @@ WARNINGS instead of ERRORS since threading is harder to completely block.
 
 from __future__ import annotations
 
+import concurrent.futures
+import threading
+import warnings
+
 import pytest
 from icontract import ViolationError
 from pydantic import ValidationError
@@ -353,18 +357,133 @@ class DescribeThreadPatchingMonitor:
 
     def it_patches_concurrent_futures_thread_pool_executor(self) -> None:
         """Verify ThreadPoolExecutor is patched when activated."""
-        import concurrent.futures
-
-        original_executor = concurrent.futures.ThreadPoolExecutor
+        original_init = concurrent.futures.ThreadPoolExecutor.__init__
         monitor = ThreadPatchingMonitor()
 
         monitor.activate(TestSize.SMALL, EnforcementMode.WARN)
 
-        patched_executor = concurrent.futures.ThreadPoolExecutor
-
-        assert patched_executor is not original_executor
+        assert concurrent.futures.ThreadPoolExecutor.__init__ is not original_init
 
         monitor.deactivate()
+
+    @pytest.mark.parametrize('restore', ['deactivate', 'reset'])
+    def it_restores_the_thread_pool_executor_initializer(self, restore: str) -> None:
+        original_init = concurrent.futures.ThreadPoolExecutor.__init__
+        monitor = ThreadPatchingMonitor()
+        monitor.activate(TestSize.SMALL, EnforcementMode.WARN)
+
+        getattr(monitor, restore)()
+
+        assert concurrent.futures.ThreadPoolExecutor.__init__ is original_init
+
+
+THREADS_TEST_FILE = """
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+
+def run_thread(**kwargs):
+    results = []
+    thread = threading.Thread(target=results.append, args=(1,), **kwargs)
+    thread.start()
+    thread.join()
+    return results
+
+
+def run_pool():
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return [pool.submit(int, '1').result()]
+
+
+KINDS = {{'thread': run_thread, 'daemon': lambda: run_thread(daemon=True), 'pool': run_pool}}
+
+
+@pytest.mark.{size}
+def it_uses_{kind}():
+    assert KINDS['{kind}']() == [1]
+"""
+
+
+@pytest.mark.small
+class DescribeThreadWarningModes:
+    @pytest.mark.parametrize('mode', [EnforcementMode.STRICT, EnforcementMode.WARN])
+    def it_warns_when_a_small_test_creates_a_thread(self, mode: EnforcementMode) -> None:
+        monitor = ThreadPatchingMonitor()
+        monitor.current_test_nodeid = 'test_x.py::it_x'
+        monitor.activate(TestSize.SMALL, mode)
+
+        with pytest.warns(UserWarning, match=r"Small test 'test_x.py::it_x' uses threading\.Thread"):
+            threading.Thread(target=print)
+
+        monitor.deactivate()
+
+    def it_stays_silent_in_off_mode(self) -> None:
+        monitor = ThreadPatchingMonitor()
+        monitor.activate(TestSize.SMALL, EnforcementMode.OFF)
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            monitor.on_thread_creation('threading.Thread', 'test_x.py::it_x')
+
+        monitor.deactivate()
+        assert caught == []
+
+
+@pytest.mark.medium
+class DescribeExecutorWarnings:
+    @pytest.mark.parametrize('executor_name', ['ThreadPoolExecutor', 'ProcessPoolExecutor'])
+    def it_warns_when_a_small_test_creates_an_executor(self, executor_name: str) -> None:
+        monitor = ThreadPatchingMonitor()
+        monitor.activate(TestSize.SMALL, EnforcementMode.STRICT)
+
+        with pytest.warns(UserWarning, match=rf'uses concurrent\.futures\.{executor_name}'):
+            getattr(concurrent.futures, executor_name)(max_workers=1).shutdown()
+
+        monitor.deactivate()
+
+
+@pytest.mark.medium
+class DescribeThreadWarningEndToEnd:
+    @pytest.mark.parametrize('mode', ['strict', 'warn'])
+    @pytest.mark.parametrize(
+        ('kind', 'reported'),
+        [
+            ('thread', 'threading.Thread'),
+            ('daemon', 'threading.Thread'),
+            ('pool', 'concurrent.futures.ThreadPoolExecutor'),
+        ],
+    )
+    def it_passes_and_names_the_test_and_the_thread_kind(
+        self, pytester: pytest.Pytester, mode: str, kind: str, reported: str
+    ) -> None:
+        pytester.makepyfile(test_threads=THREADS_TEST_FILE.format(size='small', kind=kind))
+        pytester.makeini('[pytest]\npython_functions = it_*\n')
+
+        result = pytester.runpytest_subprocess(
+            f'--test-categories-enforcement={mode}',
+            '--test-categories-distribution-enforcement=off',
+        )
+
+        assert (result.ret, result.parseoutcomes()['passed']) == (0, 1)
+        result.stdout.fnmatch_lines([f"*Small test 'test_threads.py::it_uses_{kind}*' uses {reported}.*"])
+
+    @pytest.mark.parametrize(
+        ('mode', 'size'),
+        [('off', 'small'), ('strict', 'medium'), ('strict', 'large')],
+    )
+    def it_does_not_warn(self, pytester: pytest.Pytester, mode: str, size: str) -> None:
+        pytester.makepyfile(test_threads=THREADS_TEST_FILE.format(size=size, kind='thread'))
+        pytester.makeini('[pytest]\npython_functions = it_*\n')
+
+        result = pytester.runpytest_subprocess(
+            f'--test-categories-enforcement={mode}',
+            '--test-categories-distribution-enforcement=off',
+        )
+
+        result.assert_outcomes(passed=1)
+        result.stdout.no_fnmatch_line('*uses threading.Thread*')
 
 
 @pytest.mark.small

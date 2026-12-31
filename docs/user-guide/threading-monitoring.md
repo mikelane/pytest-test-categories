@@ -103,7 +103,7 @@ The following thread creation entry points are monitored:
 
 When a small test creates a thread:
 
-1. The monitor intercepts the Thread/Executor constructor
+1. The monitor intercepts the Thread/Executor constructor (`ThreadPoolExecutor` is also seen when it was imported before the test started)
 2. It checks if the current test is marked as `small`
 3. For small tests, it emits a pytest warning
 4. The thread is **allowed to continue** (not blocked)
@@ -145,7 +145,7 @@ pytest --test-categories-enforcement=warn
 
 ## Enforcement Modes
 
-Threading monitoring behaves consistently in WARN mode. Unlike other isolation mechanisms:
+Strict and warn mode both warn when a small test creates a thread. Unlike other isolation mechanisms, strict mode does not fail the test:
 
 | Mode | Behavior |
 |------|----------|
@@ -154,6 +154,8 @@ Threading monitoring behaves consistently in WARN mode. Unlike other isolation m
 | OFF | No monitoring |
 
 Threading monitoring never blocks thread creation, only warns about it.
+
+If your strict suite runs with warnings as errors (`-W error`), these warnings fail the tests that create threads, including threads created inside third-party code. Suppress the warning with the `filterwarnings` example under [Suppress Specific Warnings](#suppress-specific-warnings), or promote the test to `@pytest.mark.medium`.
 
 ## Common Remediation Strategies
 
