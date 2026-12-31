@@ -99,7 +99,9 @@ The following process spawning entry points are intercepted:
 In warn mode an `os.exec*` call is recorded and then proceeds, so it still replaces the pytest process: the run ends there and the recorded warning is lost. Only strict mode keeps the run alive.
 
 **multiprocessing module:**
-- `multiprocessing.Process` - Spawn new Python interpreter process
+- Starting any worker process, in every start method: `multiprocessing.Process` and its subclasses, `multiprocessing.get_context(...).Process`, `multiprocessing.Pool`, `concurrent.futures.ProcessPoolExecutor` and `multiprocessing.Manager`
+
+The check happens when the process starts, so creating a `Process` without starting it is allowed. Strict suites that use process pools in small tests may see new failures. In warn mode, a small test that starts a worker with `spawn` or `forkserver` can also be reported as a filesystem violation, because `multiprocessing` writes to a pipe while launching the worker.
 
 ### Spawn Interception
 
@@ -468,7 +470,7 @@ mocker.patch("myapp.commands.subprocess.run")
 mocker.patch.object(myapp.commands, "subprocess")
 ```
 
-### "Test passes but warns about multiprocessing"
+### "A library fails with a subprocess violation through multiprocessing"
 
 Some libraries use multiprocessing internally:
 - `concurrent.futures.ProcessPoolExecutor`

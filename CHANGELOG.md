@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Block every `multiprocessing` worker start for small tests, including process pools, `ProcessPoolExecutor`, `Manager` and `get_context(...)` processes. Strict suites may see new failures where small tests use process pools. `multiprocessing.Process` is no longer replaced, so starting a process with `spawn` in warn, off, medium or large runs no longer fails with a pickling error, and strict `ProcessPoolExecutor` reports a subprocess violation instead of a filesystem one (#270)
 - Block DNS lookups (`gethostbyname`, `gethostbyname_ex`, `getaddrinfo`, `gethostbyaddr`, `getnameinfo`) in small tests, including lookups of `localhost`. Strict suites may see new failures, also through `socket.getfqdn` callers such as `smtplib` and `http.server.HTTPServer`. Numeric addresses that need no resolver are still allowed, and medium tests can resolve names (#269)
 - Warn about threads created by small tests in strict mode, as warn mode already did. Strict suites may see new thread warnings, and suites run with `-W error` will fail on them; the threading guide shows the `filterwarnings` suppression (#268)
 - Block the `os.exec*` and `os.spawn*` families for small tests. A small test calling `os.execv` under `--test-categories-enforcement=strict` replaced the pytest process, ending the run with the new program's exit code and no summary. These calls now raise `SubprocessViolationError`. In warn mode an `os.exec*` call is recorded and still replaces the process (#265)

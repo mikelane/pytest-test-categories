@@ -273,6 +273,21 @@ class DescribeExecInterception:
 
         assert violations.call_count == 2
 
+    def it_passes_through_a_wrapper_kept_after_deactivation(
+        self,
+        exec_primitives: MockerFixture,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        violations: MockType,
+    ) -> None:
+        blocker = make_blocker(EnforcementMode.STRICT)
+        kept = os.execv
+        blocker.deactivate()
+
+        with pytest.raises(FileNotFoundError):
+            kept('/bin/true', ['true'])
+
+        violations.assert_not_called()
+
     def it_passes_through_without_a_violation_in_a_forked_child(
         self,
         mocker: MockerFixture,

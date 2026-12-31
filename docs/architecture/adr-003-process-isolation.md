@@ -79,7 +79,7 @@ Python provides multiple ways to spawn processes:
 - `os.exec*` family - Replace current process (execl, execle, execlp, etc.)
 
 **multiprocessing Module**:
-- `multiprocessing.Process` - Spawn new Python interpreter process
+- `multiprocessing.Process`, process pools and managers - Spawn new Python interpreter process
 
 ### Research: Interception Strategy
 
@@ -88,7 +88,7 @@ We can intercept subprocess spawning at multiple levels:
 1. **subprocess.Popen**: Base class - all convenience functions use this
 2. **Convenience functions**: Direct patching of run, call, check_call, check_output
 3. **os functions**: Patch os.system, os.popen
-4. **multiprocessing**: Patch Process.start()
+4. **multiprocessing**: Patch `BaseProcess.start()`, which every context's `Process` class inherits
 
 The `os.spawn*` and `os.exec*` families are intercepted as well. A successful `os.exec*` call replaces the pytest process itself, which silently ends the test run with the new program's exit code ([issue #265](https://github.com/mikelane/pytest-test-categories/issues/265)).
 
@@ -172,7 +172,7 @@ Implements `ProcessBlockerPort` by:
    - `subprocess.Popen` - Intercepts base class
    - `subprocess.run`, `call`, `check_call`, `check_output` - Convenience functions
    - `os.system`, `os.popen` - Legacy OS-level spawning
-   - `multiprocessing.Process` - Python multiprocessing
+   - `multiprocessing.process.BaseProcess.start` - Python multiprocessing
 
 2. **Command Extraction** - Handle various input formats:
    - List/tuple: `['python', 'script.py']` -> command='python', args=('script.py',)
@@ -190,7 +190,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
     This adapter intercepts process spawning by patching:
     - subprocess.Popen and convenience functions
     - os.system, os.popen
-    - multiprocessing.Process
+    - multiprocessing's BaseProcess.start
 
     The patching is reversible - deactivate() restores originals.
 
@@ -354,7 +354,7 @@ The following entry points are intercepted:
 - `subprocess.check_output` (function wrapper)
 - `os.system` (function wrapper)
 - `os.popen` (function wrapper)
-- `multiprocessing.Process` (class replacement)
+- `multiprocessing.process.BaseProcess.start` (method wrapper), covering `Process` subclasses, every start method, `Pool`, `ProcessPoolExecutor` and `Manager`. Replacing `multiprocessing.Process` with a subclass missed contexts and pools, and the local class could not be pickled by `spawn`
 - `os.spawn*` family (spawnl, spawnle, spawnlp, spawnlpe, spawnv, spawnve, spawnvp, spawnvpe), where the platform provides them (function wrapper)
 - `os.exec*` family (execl, execle, execlp, execlpe, execv, execve, execvp, execvpe) (function wrapper)
 
@@ -390,7 +390,7 @@ No special thread safety measures needed beyond standard pytest-xdist patterns.
 - Actual subprocess interception
 - subprocess.run, call, check_call, check_output blocking
 - os.system, os.popen blocking
-- multiprocessing.Process blocking
+- multiprocessing worker blocking for each start method
 - Function restoration on deactivate
 
 ### End-to-End Tests (Medium, using pytester)

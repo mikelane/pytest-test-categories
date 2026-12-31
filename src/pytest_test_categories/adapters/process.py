@@ -17,7 +17,8 @@ Intercepted Entry Points:
 - subprocess.check_output
 - os.system
 - os.popen
-- multiprocessing.Process
+- multiprocessing workers, through BaseProcess.start (Process, Pool,
+  ProcessPoolExecutor and Manager in every start method)
 - os.exec* (execl, execle, execlp, execlpe, execv, execve, execvp, execvpe)
 - os.spawn* (spawnl, spawnle, spawnlp, spawnlpe, spawnv, spawnve, spawnvp,
   spawnvpe), where the platform provides them
@@ -47,11 +48,11 @@ See Also:
 
 from __future__ import annotations
 
-import multiprocessing
 import os
 import subprocess
 import threading
 from contextlib import contextmanager
+from multiprocessing.process import BaseProcess
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -60,7 +61,10 @@ from typing import (
 from pydantic import Field
 
 from pytest_test_categories.exceptions import SubprocessViolationError
-from pytest_test_categories.ports.network import EnforcementMode
+from pytest_test_categories.ports.network import (
+    BlockerState,
+    EnforcementMode,
+)
 from pytest_test_categories.ports.process import ProcessBlockerPort
 from pytest_test_categories.types import TestSize
 
@@ -104,7 +108,8 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
     - os.system, os.popen
     - os.spawn* family
     - os.exec* family
-    - multiprocessing.Process
+    - multiprocessing's BaseProcess.start, which covers Process and its
+      subclasses in every start method, Pool, ProcessPoolExecutor and Manager
 
     The patching is reversible - deactivate() restores the original functions.
 
@@ -141,7 +146,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
         object.__setattr__(self, '_original_check_output', None)
         object.__setattr__(self, '_original_os_system', None)
         object.__setattr__(self, '_original_os_popen', None)
-        object.__setattr__(self, '_original_mp_process', None)
+        object.__setattr__(self, '_original_process_start', None)
         object.__setattr__(self, '_original_os_process_functions', {})
         object.__setattr__(self, '_activation_pid', None)
         object.__setattr__(self, '_delegation', threading.local())
@@ -168,7 +173,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
         object.__setattr__(self, '_original_check_output', subprocess.check_output)
         object.__setattr__(self, '_original_os_system', os.system)
         object.__setattr__(self, '_original_os_popen', os.popen)
-        object.__setattr__(self, '_original_mp_process', multiprocessing.Process)
+        object.__setattr__(self, '_original_process_start', BaseProcess.start)
 
         # Install patches
         subprocess.Popen = self._create_patched_popen()  # type: ignore[misc,assignment]
@@ -178,7 +183,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
         subprocess.check_output = self._create_patched_check_output()  # type: ignore[assignment]
         os.system = self._create_patched_os_system()  # type: ignore[assignment]
         os.popen = self._create_patched_os_popen()
-        multiprocessing.Process = self._create_patched_mp_process()  # type: ignore[misc,assignment]
+        BaseProcess.start = self._create_patched_process_start()  # type: ignore[method-assign]
         self._patch_os_process_functions()
 
     def _patch_os_process_functions(self) -> None:
@@ -228,9 +233,9 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
         if original_os_popen is not None:
             os.popen = original_os_popen
 
-        original_mp_process = object.__getattribute__(self, '_original_mp_process')
-        if original_mp_process is not None:
-            multiprocessing.Process = original_mp_process  # type: ignore[misc]
+        original_process_start = object.__getattribute__(self, '_original_process_start')
+        if original_process_start is not None:
+            BaseProcess.start = original_process_start  # type: ignore[method-assign]
 
         for name, original in object.__getattribute__(self, '_original_os_process_functions').items():
             setattr(os, name, original)
@@ -311,7 +316,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
         object.__setattr__(self, '_original_check_output', None)
         object.__setattr__(self, '_original_os_system', None)
         object.__setattr__(self, '_original_os_popen', None)
-        object.__setattr__(self, '_original_mp_process', None)
+        object.__setattr__(self, '_original_process_start', None)
         object.__setattr__(self, '_original_os_process_functions', {})
 
         super().reset()
@@ -520,18 +525,26 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
 
         return patched_os_popen
 
-    def _must_pass_through(self) -> bool:
-        """Check whether an os.exec* or os.spawn* call was already handled or is not the test's own.
+    def _guards_this_process(self) -> bool:
+        """Check that the blocker is active and this is the process that activated it.
 
-        The os module builds these functions on top of one another, so a call
-        made while delegating is part of one already checked. A forked child
-        inherits the patches, and raising there would unwind it into a second
-        copy of the pytest run.
+        A forked child inherits the patches, and raising there would unwind it into
+        a second copy of the pytest run. A test that mocks a patched function can
+        also leave a wrapper behind after deactivation.
 
         """
         activation_pid = object.__getattribute__(self, '_activation_pid')
+        return self.state == BlockerState.ACTIVE and os.getpid() == activation_pid
+
+    def _must_pass_through(self) -> bool:
+        """Check whether an os.exec* or os.spawn* call was already handled or is not guarded.
+
+        The os module builds these functions on top of one another, so a call
+        made while delegating is part of one already checked.
+
+        """
         delegation = object.__getattribute__(self, '_delegation')
-        return os.getpid() != activation_pid or getattr(delegation, 'active', False)
+        return not self._guards_this_process() or getattr(delegation, 'active', False)
 
     @contextmanager
     def _delegating(self) -> Iterator[None]:
@@ -576,29 +589,27 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
 
         return patched_os_process_function
 
-    def _create_patched_mp_process(self) -> type:
-        """Create a multiprocessing.Process wrapper that intercepts process spawns.
+    def _create_patched_process_start(self) -> Callable[..., None]:
+        """Create a BaseProcess.start wrapper that intercepts worker processes.
 
         Returns:
-            A Process subclass that checks permissions before starting.
+            A replacement start that checks permissions before starting.
 
         """
         blocker = self
-        original_mp_process = object.__getattribute__(self, '_original_mp_process')
+        original_start = object.__getattribute__(self, '_original_process_start')
 
-        class BlockingProcess(original_mp_process):  # type: ignore[valid-type,misc]
-            """Process wrapper that enforces process blocking rules."""
+        def patched_start(process: BaseProcess) -> None:
+            """Check permissions then delegate to actual start."""
+            if blocker._guards_this_process():  # noqa: SLF001
+                blocker._check_process_start(process)  # noqa: SLF001
+            original_start(process)
 
-            def start(self) -> None:
-                """Check permissions then delegate to actual start."""
-                target = getattr(self, '_target', None) or getattr(self, 'target', None)
-                target_name = getattr(target, '__name__', str(target)) if target else 'Process'
+        return patched_start
 
-                if not blocker._do_check_spawn_allowed(target_name, ()):  # noqa: SLF001
-                    blocker._do_on_violation(  # noqa: SLF001
-                        target_name, (), blocker.current_test_nodeid, 'multiprocessing.Process'
-                    )
+    def _check_process_start(self, process: BaseProcess) -> None:
+        target = getattr(process, '_target', None)
+        name = getattr(target, '__name__', str(target)) if target else type(process).__name__
 
-                super().start()
-
-        return BlockingProcess
+        if not self._do_check_spawn_allowed(name, ()):
+            self._do_on_violation(name, (), self.current_test_nodeid, 'multiprocessing.Process')
