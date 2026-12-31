@@ -23,9 +23,11 @@ _Function = tuple[object, str]
 
 
 def code_pairs(*calls: tuple[_Function, _Function]) -> frozenset[tuple[CodeType, CodeType]]:
-    """Return the code of each (callee, caller) pair that this Python defines."""
-    pairs = ((_code_of(callee), _code_of(caller)) for callee, caller in calls)
-    return frozenset((callee, caller) for callee, caller in pairs if callee and caller)
+    """Return the code of each (callee, caller) pair where this Python's caller makes that call."""
+    pairs = ((_code_of(callee), _code_of(caller), callee[1]) for callee, caller in calls)
+    return frozenset(
+        (callee, caller) for callee, caller, name in pairs if callee and caller and name in caller.co_names
+    )
 
 
 def _code_of(function: _Function) -> CodeType | None:
@@ -40,9 +42,10 @@ _running_threads = threading.enumerate
 
 _executor_manager = getattr(executor_process, '_ExecutorManagerThread', None)
 
-_REPLACEMENT_CALLS = code_pairs(
+REPLACEMENT_CALLS = code_pairs(
     ((Pool, '_maintain_pool'), (Pool, '_handle_workers')),
     ((_executor_manager, '_replace_dead_worker'), (_executor_manager, 'run')),
+    ((ProcessPoolExecutor, '_replace_dead_worker'), (_executor_manager, 'run')),
     ((ProcessPoolExecutor, '_adjust_process_count'), (_executor_manager, 'run')),
 )
 
@@ -64,7 +67,7 @@ class StdlibWorkerReplacement:
             return False
         frame = _getframe()
         while frame.f_back is not None:
-            if (frame.f_code, frame.f_back.f_code) in _REPLACEMENT_CALLS:
+            if (frame.f_code, frame.f_back.f_code) in REPLACEMENT_CALLS:
                 return True
             frame = frame.f_back
         return False

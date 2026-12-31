@@ -5,6 +5,8 @@ from __future__ import annotations
 import gc
 import threading
 import weakref
+from concurrent.futures import process as executor_process
+from multiprocessing.pool import Pool
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -62,7 +64,7 @@ class ParkedThread:
 @pytest.fixture
 def replacement(mocker: MockerFixture) -> StdlibWorkerReplacement:
     mocker.patch.object(
-        worker_replacement, '_REPLACEMENT_CALLS', frozenset({(spawn_worker.__code__, management_loop.__code__)})
+        worker_replacement, 'REPLACEMENT_CALLS', frozenset({(spawn_worker.__code__, management_loop.__code__)})
     )
     return StdlibWorkerReplacement()
 
@@ -118,6 +120,23 @@ class DescribeStdlibWorkerReplacement:
 
 @pytest.mark.small
 class DescribeStdlibNames:
+    @pytest.mark.parametrize(
+        'management_loop',
+        [
+            pytest.param(Pool._handle_workers, id='pool'),  # type: ignore[attr-defined]
+            pytest.param(executor_process._ExecutorManagerThread.run, id='executor'),
+        ],
+    )
+    def it_finds_how_this_python_replaces_a_worker(self, management_loop: Callable[..., object]) -> None:
+        loops = {loop for _, loop in worker_replacement.REPLACEMENT_CALLS}
+
+        assert management_loop.__code__ in loops
+
+    def it_skips_a_call_that_the_caller_does_not_make(self) -> None:
+        calls = worker_replacement.code_pairs(((ParkedThread, 'run'), (ParkedThread, '_run_when_asked')))
+
+        assert calls == frozenset()
+
     def it_skips_a_call_whose_function_is_missing_from_this_python(self) -> None:
         calls = worker_replacement.code_pairs(((ParkedThread, 'no_such_method'), (ParkedThread, 'run')))
 
