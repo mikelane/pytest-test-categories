@@ -122,3 +122,60 @@ class DescribeFilesystemAccessDuringAReplacement:
 
         blocker.deactivate()
         assert allowed is True
+
+
+MOCKED_LOOKUPS_OF_THE_CHECK = {
+    'enumerate': """
+import threading
+import types
+
+import pytest
+
+
+@pytest.fixture
+def workers(mocker):
+    mocker.patch('threading.enumerate', return_value=[types.SimpleNamespace(name='worker-1')])
+
+
+@pytest.mark.small
+def it_runs(workers):
+    assert [thread.name for thread in threading.enumerate()] == ['worker-1']
+""",
+    'current_thread': """
+import threading
+import types
+
+import pytest
+
+
+@pytest.mark.small
+def it_runs(mocker, tmp_path):
+    mocker.patch('threading.current_thread', return_value=types.SimpleNamespace(name='worker-1'))
+    (tmp_path / 'log.txt').write_text(threading.current_thread().name)
+""",
+    '_getframe': """
+import pytest
+
+
+@pytest.mark.small
+def it_runs(mocker, tmp_path):
+    mocker.patch('sys._getframe')
+    (tmp_path / 'log.txt').write_text('x')
+""",
+}
+
+
+@pytest.mark.medium
+class DescribeChecksWithMockedStandardLibraryLookups:
+    @pytest.mark.parametrize('mocked', MOCKED_LOOKUPS_OF_THE_CHECK)
+    def it_keeps_working_when_a_test_mocks_a_function_it_relies_on(
+        self, pytester: pytest.Pytester, mocked: str
+    ) -> None:
+        pytester.makepyfile(test_mocks=MOCKED_LOOKUPS_OF_THE_CHECK[mocked])
+        pytester.makeini('[pytest]\npython_functions = it_*\n')
+
+        result = pytester.runpytest_subprocess(
+            '--test-categories-enforcement=warn', '--test-categories-distribution-enforcement=off', timeout=20
+        )
+
+        result.assert_outcomes(passed=1)

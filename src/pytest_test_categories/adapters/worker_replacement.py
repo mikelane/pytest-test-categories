@@ -32,6 +32,11 @@ def _code_of(function: _Function) -> CodeType | None:
     return getattr(getattr(owner, name, None), '__code__', None)
 
 
+# Bound at import: a test may mock these, and the check runs while its mocks are in place
+_getframe = sys._getframe  # noqa: SLF001
+_current_thread = threading.current_thread
+_running_threads = threading.enumerate
+
 _executor_manager = getattr(executor_process, '_ExecutorManagerThread', None)
 
 _REPLACEMENT_CALLS = code_pairs(
@@ -50,13 +55,13 @@ class StdlibWorkerReplacement:
 
     def remember_running_threads(self) -> None:
         """Note which threads exist before the test body runs."""
-        self._threads = frozenset(threading.enumerate())
+        self._threads = frozenset(_running_threads())
 
     def is_happening_here(self) -> bool:
         """Whether a remembered pool management thread is replacing a worker right now."""
-        if threading.current_thread() not in self._threads:
+        if _current_thread() not in self._threads:
             return False
-        frame = sys._getframe()  # noqa: SLF001
+        frame = _getframe()
         while frame.f_back is not None:
             if (frame.f_code, frame.f_back.f_code) in _REPLACEMENT_CALLS:
                 return True
