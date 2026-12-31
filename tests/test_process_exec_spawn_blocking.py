@@ -39,6 +39,10 @@ SPAWN_FAMILY = ('spawnl', 'spawnle', 'spawnlp', 'spawnlpe', 'spawnv', 'spawnve',
 
 AVAILABLE_SPAWN_COUNT = sum(hasattr(os, name) for name in SPAWN_FAMILY)
 
+EXEC_REPORTS = [f'*Attempted os.{name}: *' for name in EXEC_FAMILY]
+
+SPAWN_REPORTS = [f'*Attempted os.{name}: *' for name in SPAWN_FAMILY if hasattr(os, name)]
+
 SPAWN_TEST_FILE = """
 import os
 import sys
@@ -155,6 +159,7 @@ class DescribeExecAndSpawnEnforcementEndToEnd:
 
         result.assert_outcomes(failed=len(EXEC_FAMILY), passed=1)
         result.stdout.fnmatch_lines(['*SubprocessViolationError*'])
+        result.stdout.fnmatch_lines(EXEC_REPORTS)
 
     def it_fails_each_spawn_call_and_keeps_running(self, pytester: pytest.Pytester) -> None:
         pytester.makepyfile(test_spawn_calls=SPAWN_TEST_FILE)
@@ -167,6 +172,7 @@ class DescribeExecAndSpawnEnforcementEndToEnd:
 
         result.assert_outcomes(failed=AVAILABLE_SPAWN_COUNT, passed=1)
         result.stdout.fnmatch_lines(['*SubprocessViolationError*'])
+        result.stdout.fnmatch_lines(SPAWN_REPORTS)
 
     @pytest.mark.skipif(not hasattr(os, 'fork'), reason='os.fork is not available')
     def it_lets_a_forked_child_exec(self, pytester: pytest.Pytester) -> None:
@@ -201,10 +207,9 @@ def _register_as_real(mocker: MockerFixture, stubs: dict[str, MockType]) -> None
 
 
 @pytest.fixture
-def exec_primitives(mocker: MockerFixture) -> MockerFixture:
+def exec_primitives(mocker: MockerFixture) -> None:
     stubs = {name: mocker.patch.object(os, name, side_effect=FileNotFoundError) for name in ('execv', 'execve')}
     mocker.patch.dict(process_adapter.REAL_OS_FUNCTIONS, stubs)
-    return mocker
 
 
 @pytest.fixture
@@ -243,7 +248,7 @@ class DescribeExecInterception:
     )
     def it_reports_the_executable_and_its_arguments(
         self,
-        exec_primitives: MockerFixture,
+        exec_primitives: None,
         make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         name: str,
         call_args: tuple[object, ...],
@@ -269,7 +274,7 @@ class DescribeExecInterception:
     )
     def it_records_one_violation_for_a_delegating_call_in_warn_mode(
         self,
-        exec_primitives: MockerFixture,
+        exec_primitives: None,
         make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         violations: MockType,
         name: str,
@@ -280,11 +285,13 @@ class DescribeExecInterception:
         with pytest.raises(FileNotFoundError):
             getattr(os, name)(*call_args)
 
-        violations.assert_called_once()
+        violations.assert_called_once_with(
+            'process', 'test_x.py::it_x', f'Attempted subprocess via os.{name}: {call_args[0]}', failed=False
+        )
 
     def it_records_each_separate_call_in_warn_mode(
         self,
-        exec_primitives: MockerFixture,
+        exec_primitives: None,
         make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         violations: MockType,
     ) -> None:
@@ -299,7 +306,7 @@ class DescribeExecInterception:
 
     def it_passes_through_a_wrapper_kept_after_deactivation(
         self,
-        exec_primitives: MockerFixture,
+        exec_primitives: None,
         make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         violations: MockType,
     ) -> None:
@@ -316,7 +323,7 @@ class DescribeExecInterception:
         self,
         monkeypatch: pytest.MonkeyPatch,
         mocker: MockerFixture,
-        exec_primitives: MockerFixture,
+        exec_primitives: None,
         make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
     ) -> None:
         before = os.execv
@@ -333,7 +340,7 @@ class DescribeExecInterception:
     def it_stays_in_force_when_a_test_mocks_getpid(
         self,
         mocker: MockerFixture,
-        exec_primitives: MockerFixture,
+        exec_primitives: None,
         make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
     ) -> None:
         make_blocker(EnforcementMode.STRICT)
@@ -345,7 +352,7 @@ class DescribeExecInterception:
     def it_passes_through_without_a_violation_in_a_forked_child(
         self,
         mocker: MockerFixture,
-        exec_primitives: MockerFixture,
+        exec_primitives: None,
         make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
         violations: MockType,
     ) -> None:
@@ -359,7 +366,7 @@ class DescribeExecInterception:
 
     def it_reports_the_function_name_when_called_without_arguments(
         self,
-        exec_primitives: MockerFixture,
+        exec_primitives: None,
         make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
     ) -> None:
         make_blocker(EnforcementMode.STRICT)
@@ -571,3 +578,20 @@ class DescribeOsFunctionsForLargerTests:
         blocker.deactivate()
 
         assert during == originals
+
+    def it_removes_a_wrapper_left_behind_by_a_small_test(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+        exec_primitives: None,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+    ) -> None:
+        original = os.execv
+        blocker = make_blocker(EnforcementMode.STRICT)
+        with monkeypatch.context() as patch:
+            patch.setattr(os, 'execv', mocker.stub())
+            blocker.deactivate()
+
+        blocker.activate(TestSize.LARGE, EnforcementMode.STRICT)
+
+        assert os.execv is original

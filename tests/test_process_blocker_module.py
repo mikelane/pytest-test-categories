@@ -741,8 +741,11 @@ class DescribeSubprocessPatchingBlockerBlocking:
 
     def it_blocks_multiprocessing_process_for_small_tests(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Verify patched multiprocessing.Process.start raises SubprocessViolationError for small tests."""
+
         # Stub the original start so that nothing can spawn
-        stub_start = lambda self: None  # noqa: ARG005, E731
+        def stub_start(_process: BaseProcess) -> None:
+            pass
+
         monkeypatch.setattr(BaseProcess, 'start', stub_start)
         monkeypatch.setattr(process_adapter, 'REAL_PROCESS_START', stub_start)
         blocker = SubprocessPatchingBlocker()
@@ -863,9 +866,13 @@ class DescribeSubprocessPatchingBlockerIntegration:
         We mock the actual process start to avoid macOS spawn/pickling issues while
         still testing the blocking logic path for MEDIUM tests.
         """
-        # Store references to original classes before patching
-        original_process = multiprocessing.Process
+        start_called = []
 
+        def stub_start(_process: BaseProcess) -> None:
+            start_called.append(True)
+
+        monkeypatch.setattr(BaseProcess, 'start', stub_start)
+        monkeypatch.setattr(process_adapter, 'REAL_PROCESS_START', stub_start)
         blocker = SubprocessPatchingBlocker()
         blocker.activate(TestSize.MEDIUM, EnforcementMode.STRICT)
 
@@ -874,24 +881,10 @@ class DescribeSubprocessPatchingBlockerIntegration:
             def dummy_target() -> None:
                 pass
 
-            # Create a process using the patched BlockingProcess
             proc = multiprocessing.Process(target=dummy_target)
 
-            # Track whether super().start() was called
-            start_called = []
-
-            def mock_start(self: multiprocessing.Process) -> None:  # noqa: ARG001
-                start_called.append(True)
-
-            # Mock the original Process's start method to avoid pickling
-            # The BlockingProcess.start() calls super().start() which we mock
-            monkeypatch.setattr(original_process, 'start', mock_start)
-
-            # Call start - this should go through BlockingProcess.start(), check permissions,
-            # and then call super().start() (which is now mocked)
             proc.start()
 
-            # Verify super().start() was called (meaning blocking logic allowed it)
             assert len(start_called) == 1
         finally:
             blocker.deactivate()

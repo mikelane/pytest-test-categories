@@ -322,8 +322,6 @@ class DescribeThreadPatchingMonitor:
 
     def it_patches_threading_module_on_activate(self) -> None:
         """Verify threading.Thread is patched when activated."""
-        import threading
-
         original_thread = threading.Thread
         monitor = ThreadPatchingMonitor()
 
@@ -337,8 +335,6 @@ class DescribeThreadPatchingMonitor:
 
     def it_restores_threading_module_on_deactivate(self) -> None:
         """Verify threading.Thread is restored when deactivated."""
-        import threading
-
         original_thread = threading.Thread
         monitor = ThreadPatchingMonitor()
 
@@ -349,8 +345,6 @@ class DescribeThreadPatchingMonitor:
 
     def it_restores_threading_module_on_reset(self) -> None:
         """Verify threading.Thread is restored on reset."""
-        import threading
-
         original_thread = threading.Thread
         monitor = ThreadPatchingMonitor()
 
@@ -523,6 +517,22 @@ class DescribeInitializerForLargerTests:
 
         assert during is original
 
+    def it_removes_a_wrapper_left_behind_by_a_small_test(
+        self, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+    ) -> None:
+        original = concurrent.futures.ThreadPoolExecutor.__init__
+        monitor = ThreadPatchingMonitor()
+        monitor.activate(TestSize.SMALL, EnforcementMode.STRICT)
+        with monkeypatch.context() as patch:
+            patch.setattr(concurrent.futures.ThreadPoolExecutor, '__init__', mocker.stub())
+            monitor.deactivate()
+        monitor.activate(TestSize.LARGE, EnforcementMode.STRICT)
+
+        during = concurrent.futures.ThreadPoolExecutor.__init__
+        monitor.deactivate()
+
+        assert during is original
+
 
 @pytest.mark.medium
 class DescribeWrappersKeptAfterASmallTest:
@@ -537,6 +547,33 @@ class DescribeWrappersKeptAfterASmallTest:
             kept_thread_class(target=print)
 
         assert (caught, monitor.is_monitoring) == ([], False)
+
+    def it_stays_silent_in_a_later_large_test(self) -> None:
+        monitor = ThreadPatchingMonitor()
+        monitor.activate(TestSize.SMALL, EnforcementMode.STRICT)
+        kept_thread_class = threading.Thread
+        monitor.deactivate()
+        monitor.activate(TestSize.LARGE, EnforcementMode.STRICT)
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            kept_thread_class(target=print)
+
+        monitor.deactivate()
+        assert caught == []
+
+    def it_keeps_the_executor_initializer_silent_after_deactivation(self) -> None:
+        executor = object.__new__(concurrent.futures.ThreadPoolExecutor)
+        monitor = ThreadPatchingMonitor()
+        monitor.activate(TestSize.SMALL, EnforcementMode.STRICT)
+        kept_init = concurrent.futures.ThreadPoolExecutor.__init__
+        monitor.deactivate()
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            kept_init(executor, max_workers=1)
+
+        assert caught == []
 
 
 @pytest.mark.medium

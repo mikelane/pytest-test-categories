@@ -72,6 +72,11 @@ class DescribePatchableOriginal:
 
         assert patchable_original(wrapper, real=original) is None
 
+    def it_leaves_a_leftover_wrapper_around_a_replacement_alone(self) -> None:
+        wrapper = mark_wrapper(lambda: None, replacement, INACTIVE)
+
+        assert patchable_original(wrapper, real=original) is None
+
     def it_offers_the_real_function_beneath_a_leftover_wrapper(self) -> None:
         wrapper = mark_wrapper(lambda: None, original, INACTIVE)
 

@@ -238,7 +238,12 @@ class DescribeDnsLookupBlocking:
         with blocking(EnforcementMode.WARN):
             socket.getfqdn('example.com')
 
-        violations.assert_called_once()
+        violations.assert_called_once_with(
+            'network',
+            'test_x.py::it_x',
+            'Attempted DNS lookup of example.com via socket.gethostbyaddr',
+            failed=False,
+        )
 
     @pytest.mark.parametrize(
         ('mode', 'size'),
@@ -251,6 +256,7 @@ class DescribeDnsLookupBlocking:
     def it_does_not_interfere(
         self,
         blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+        resolver: dict[str, MockType],
         violations: MockType,
         mode: EnforcementMode,
         size: TestSize,
@@ -258,11 +264,13 @@ class DescribeDnsLookupBlocking:
         with blocking(mode, size):
             socket.gethostbyname('example.com')
 
+        resolver['gethostbyname'].assert_called_once_with('example.com')
         violations.assert_not_called()
 
     def it_passes_through_a_wrapper_kept_after_deactivation(
         self,
         blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+        resolver: dict[str, MockType],
         violations: MockType,
     ) -> None:
         with blocking(EnforcementMode.STRICT) as blocker:
@@ -270,6 +278,7 @@ class DescribeDnsLookupBlocking:
             blocker.deactivate()
             kept('example.com')
 
+        resolver['gethostbyname'].assert_called_once_with('example.com')
         violations.assert_not_called()
 
     def it_leaves_the_local_host_name_alone(
@@ -327,7 +336,6 @@ def it_looks_up_a_name():
 
 @pytest.mark.medium
 def it_resolves_names_after_the_small_test():
-    assert socket.gethostbyname is not None
     assert socket.gethostbyname('example.com') == 'stubbed'
 
 

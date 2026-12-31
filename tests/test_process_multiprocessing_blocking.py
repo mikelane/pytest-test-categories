@@ -172,6 +172,7 @@ class DescribeMultiprocessingEnforcementEndToEnd:
 
         result.assert_outcomes(passed=2, failed=ENTRY_POINT_COUNT)
         result.stdout.fnmatch_lines(['*SubprocessViolationError*'])
+        result.stdout.fnmatch_lines(['*Attempted multiprocessing.Process: *'] * ENTRY_POINT_COUNT)
         result.stdout.no_fnmatch_line('*FilesystemAccessViolationError*')
 
     def it_lets_workers_run_in_warn_mode_and_records_violations(self, pytester: pytest.Pytester) -> None:
@@ -191,6 +192,9 @@ class DescribeMultiprocessingEnforcementEndToEnd:
         result = _run(pytester, DEFAULT_CONTEXT_FILE, 'strict')
 
         result.assert_outcomes(passed=1, failed=2)
+        result.stdout.fnmatch_lines(
+            ['*Attempted multiprocessing.Process: print*', '*Attempted multiprocessing.Process: Subclass*']
+        )
         result.stdout.no_fnmatch_line('*FilesystemAccessViolationError*')
 
     @pytest.mark.skipif(not hasattr(os, 'fork'), reason='os.fork is not available')
@@ -279,17 +283,34 @@ class DescribeProcessStartInterception:
         violations.assert_not_called()
         start.assert_called_once()
 
+    def it_stays_in_force_when_a_test_mocks_getpid(
+        self,
+        mocker: MockerFixture,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        start: MockType,
+    ) -> None:
+        make_blocker(EnforcementMode.STRICT)
+        mocker.patch('os.getpid', return_value=os.getpid() + 1)
+
+        with pytest.raises(SubprocessViolationError):
+            multiprocessing.Process().start()
+
+        start.assert_not_called()
+
     def it_passes_through_a_wrapper_kept_after_deactivation(
         self,
         make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        start: MockType,
         violations: MockType,
     ) -> None:
         blocker = make_blocker(EnforcementMode.STRICT)
         kept = BaseProcess.start
         blocker.deactivate()
+        process = multiprocessing.Process()
 
-        kept(multiprocessing.Process())
+        kept(process)
 
+        start.assert_called_once_with(process)
         violations.assert_not_called()
 
     @pytest.mark.parametrize('restore', ['deactivate', 'reset'])
@@ -364,3 +385,19 @@ class DescribeProcessStartForLargerTests:
         blocker.deactivate()
 
         assert during is original
+
+    def it_removes_a_wrapper_left_behind_by_a_small_test(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        start: MockType,
+    ) -> None:
+        blocker = make_blocker(EnforcementMode.STRICT)
+        with monkeypatch.context() as patch:
+            patch.setattr(BaseProcess, 'start', mocker.stub())
+            blocker.deactivate()
+
+        blocker.activate(TestSize.LARGE, EnforcementMode.STRICT)
+
+        assert BaseProcess.start is start

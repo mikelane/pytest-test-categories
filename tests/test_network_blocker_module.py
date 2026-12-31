@@ -343,8 +343,6 @@ class DescribeSocketPatchingNetworkBlocker:
 
     def it_patches_socket_on_activate(self) -> None:
         """Verify socket.socket is patched when activated."""
-        import socket
-
         original_socket = socket.socket
         blocker = SocketPatchingNetworkBlocker()
 
@@ -360,8 +358,6 @@ class DescribeSocketPatchingNetworkBlocker:
 
     def it_restores_socket_on_deactivate(self) -> None:
         """Verify socket.socket is restored when deactivated."""
-        import socket
-
         original_socket = socket.socket
         blocker = SocketPatchingNetworkBlocker()
 
@@ -372,8 +368,6 @@ class DescribeSocketPatchingNetworkBlocker:
 
     def it_restores_socket_on_reset(self) -> None:
         """Verify socket.socket is restored on reset."""
-        import socket
-
         original_socket = socket.socket
         blocker = SocketPatchingNetworkBlocker()
 
@@ -390,11 +384,12 @@ class DescribeSocketPatchingNetworkBlockerConnectEx:
         blocker.activate(TestSize.SMALL, EnforcementMode.STRICT)
         client = socket.socket()
 
-        with pytest.raises(NetworkAccessViolationError):
+        with pytest.raises(NetworkAccessViolationError) as exc_info:
             client.connect_ex(('127.0.0.1', 9))
 
         client.close()
         blocker.reset()
+        assert (exc_info.value.host, exc_info.value.port) == ('127.0.0.1', 9)
 
 
 @pytest.mark.medium
