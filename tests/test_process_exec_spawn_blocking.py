@@ -607,8 +607,30 @@ class IndexableDescriptor:
         return 987654
 
 
+class BrokenDescriptor:
+    """Claims to be a descriptor, then refuses to give its number."""
+
+    def __index__(self) -> int:
+        """Refuse."""
+        raise TypeError
+
+
 @pytest.mark.medium
 class DescribeFileDescriptorCalls:
+    def it_leaves_a_descriptor_whose_index_is_broken_to_the_real_function(
+        self,
+        mocker: MockerFixture,
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+    ) -> None:
+        real = mocker.patch.object(os, 'execve', create=True)
+        _register_as_real(mocker, {'execve': real})
+        activate_blocker(EnforcementMode.STRICT)
+        descriptor = BrokenDescriptor()
+
+        getattr(os, 'execve')(descriptor, ['tool'], {})  # noqa: B009 - os.execve is typed NoReturn
+
+        real.assert_called_once_with(descriptor, ['tool'], {})
+
     @pytest.mark.parametrize(
         ('name', 'call_args'),
         [

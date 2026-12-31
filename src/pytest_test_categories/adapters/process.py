@@ -58,6 +58,7 @@ from multiprocessing.process import BaseProcess
 from typing import (
     TYPE_CHECKING,
     Any,
+    SupportsIndex,
 )
 
 from pydantic import (
@@ -135,8 +136,10 @@ def _describe_os_call(
 
 
 def _descriptor_number(file: object) -> int | None:
+    if not isinstance(file, SupportsIndex):
+        return None
     try:
-        return _index(file)  # type: ignore[arg-type]
+        return _index(file)
     except TypeError:
         return None
 
