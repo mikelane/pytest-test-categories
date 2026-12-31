@@ -107,11 +107,12 @@ A small test that looks up a name is making a network access, so strict mode fai
 These calls contact no resolver and are allowed:
 
 - `socket.gethostbyname` and `socket.getaddrinfo` with a numeric IP address, including IPv4 shorthand such as `127.1` (connecting to it is still a violation)
+- `socket.gethostbyname_ex` with a dotted decimal IPv4 address, including shorthand such as `127.1`
 - `socket.getaddrinfo` with a host of `None` or the `AI_NUMERICHOST` flag
 - `socket.getnameinfo` with the `NI_NUMERICHOST` flag
 - `socket.gethostname`
 
-`socket.gethostbyaddr` and `socket.gethostbyname_ex` resolve even numeric addresses, so they are violations. Functions built on these are affected as well: `socket.getfqdn` is used by `smtplib`, `email.utils.make_msgid` and `http.server.HTTPServer`.
+`socket.gethostbyaddr` resolves even numeric addresses, so it is a violation. `socket.gethostbyname_ex` is one with any other host, `<broadcast>`, IPv6 addresses and hexadecimal shorthand such as `0x7f.1` included: glibc sends a hexadecimal address to the resolver. Functions built on `gethostbyaddr` are affected as well: `socket.getfqdn` is used by `smtplib`, `email.utils.make_msgid` and `http.server.HTTPServer`.
 
 `socket.create_connection` with a hostname looks the name up and then connects, so warn mode records two violations for it. References taken before the test starts (`from socket import gethostbyname`) and resolvers that bypass the `socket` module (`dnspython`, `pycares`) are not intercepted.
 

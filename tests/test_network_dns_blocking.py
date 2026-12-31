@@ -80,7 +80,11 @@ class DescribeDnsLookupBlocking:
             ('gethostbyname', ('example.com',), 'example.com', 0),
             ('gethostbyname', (b'localhost',), 'localhost', 0),
             ('gethostbyname_ex', ('example.com',), 'example.com', 0),
-            ('gethostbyname_ex', ('93.184.216.34',), '93.184.216.34', 0),
+            ('gethostbyname_ex', ('0x7f.1',), '0x7f.1', 0),
+            ('gethostbyname_ex', ('93.184.216.34.',), '93.184.216.34.', 0),
+            ('gethostbyname_ex', ('::1',), '::1', 0),
+            ('gethostbyname_ex', ('<broadcast>',), '<broadcast>', 0),
+            ('gethostbyname_ex', ('',), '', 0),
             ('getaddrinfo', ('example.com', 80), 'example.com', 80),
             ('getaddrinfo', ('example.com', 'http'), 'example.com', 0),
             ('gethostbyaddr', ('93.184.216.34',), '93.184.216.34', 0),
@@ -119,6 +123,16 @@ class DescribeDnsLookupBlocking:
         with blocking(EnforcementMode.STRICT), pytest.raises(NetworkAccessViolationError):
             socket.getaddrinfo('example.com', 80)
 
+    def it_checks_getnameinfo_when_the_test_mocks_operator_index(
+        self,
+        mocker: MockerFixture,
+        blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+    ) -> None:
+        mocker.patch('operator.index', side_effect=TypeError)
+
+        with blocking(EnforcementMode.STRICT), pytest.raises(NetworkAccessViolationError):
+            socket.getnameinfo(('192.0.2.1', 80), 0)
+
     @pytest.mark.parametrize(
         ('name', 'call_args'),
         [
@@ -127,6 +141,9 @@ class DescribeDnsLookupBlocking:
             ('gethostbyname', ('<broadcast>',)),
             ('gethostbyname', ('127.1',)),
             ('gethostbyname', ('0x7f.1',)),
+            ('gethostbyname_ex', ('93.184.216.34',)),
+            ('gethostbyname_ex', (b'93.184.216.34',)),
+            ('gethostbyname_ex', ('127.1',)),
             ('getaddrinfo', ('127.1', 80)),
             ('getaddrinfo', ('93.184.216.34', 80)),
             ('getaddrinfo', ('::1', 80)),

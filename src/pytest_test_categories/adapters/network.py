@@ -66,6 +66,7 @@ _SOCKADDR_LENGTHS = range(2, 5)
 _ip_address = ipaddress.ip_address
 _inet_aton = socket.inet_aton
 _index = operator.index
+_DOTTED_DECIMAL = frozenset('0123456789.')
 
 
 def _host_name(host: _Host) -> str:
@@ -110,8 +111,22 @@ def _gethostbyname_target(host: object, /) -> tuple[str, int] | None:
     return name, 0
 
 
-def _reverse_resolving_target(host: object, /) -> tuple[str, int] | None:
-    """Describe gethostbyname_ex and gethostbyaddr, which resolve even numeric addresses."""
+def _gethostbyname_ex_target(host: object, /) -> tuple[str, int] | None:
+    """Describe gethostbyname_ex, which reads only dotted decimal without a resolver everywhere.
+
+    glibc hands every other form to the resolver, hexadecimal shorthand included.
+
+    """
+    if not isinstance(host, _Host):
+        return None
+    name = _host_name(host)
+    if _DOTTED_DECIMAL.issuperset(name) and _is_legacy_ipv4(name):
+        return None
+    return name, 0
+
+
+def _gethostbyaddr_target(host: object, /) -> tuple[str, int] | None:
+    """Describe gethostbyaddr, which resolves even numeric addresses."""
     return (_host_name(host), 0) if isinstance(host, _Host) else None
 
 
@@ -145,9 +160,9 @@ def _getnameinfo_target(sockaddr: object, flags: int, /) -> tuple[str, int] | No
 
 _LOOKUP_TARGETS: dict[str, Callable[..., tuple[str, int] | None]] = {
     'gethostbyname': _gethostbyname_target,
-    'gethostbyname_ex': _reverse_resolving_target,
+    'gethostbyname_ex': _gethostbyname_ex_target,
     'getaddrinfo': _getaddrinfo_target,
-    'gethostbyaddr': _reverse_resolving_target,
+    'gethostbyaddr': _gethostbyaddr_target,
     'getnameinfo': _getnameinfo_target,
 }
 
