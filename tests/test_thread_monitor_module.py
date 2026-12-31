@@ -17,6 +17,7 @@ from __future__ import annotations
 import concurrent.futures
 import threading
 import warnings
+from typing import TYPE_CHECKING
 
 import pytest
 from icontract import ViolationError
@@ -32,6 +33,9 @@ from pytest_test_categories.ports.threading import (
     ThreadCreationAttempt,
 )
 from pytest_test_categories.types import TestSize
+
+if TYPE_CHECKING:
+    from pytest_mock import MockerFixture
 
 
 @pytest.mark.small
@@ -442,6 +446,24 @@ class DescribeExecutorWarnings:
             getattr(concurrent.futures, executor_name)(max_workers=1).shutdown()
 
         monitor.deactivate()
+
+
+@pytest.mark.medium
+class DescribeLeftoverExecutorWrapper:
+    def it_restores_the_real_initializer_after_a_mock_saved_the_wrapper(
+        self, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+    ) -> None:
+        before = concurrent.futures.ThreadPoolExecutor.__init__
+        monitor = ThreadPatchingMonitor()
+        monitor.activate(TestSize.SMALL, EnforcementMode.WARN)
+        with monkeypatch.context() as patch:
+            patch.setattr(concurrent.futures.ThreadPoolExecutor, '__init__', mocker.stub())
+            monitor.deactivate()
+        monitor.activate(TestSize.SMALL, EnforcementMode.WARN)
+
+        monitor.deactivate()
+
+        assert concurrent.futures.ThreadPoolExecutor.__init__ is before
 
 
 @pytest.mark.medium

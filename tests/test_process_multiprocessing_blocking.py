@@ -302,6 +302,23 @@ class DescribeProcessStartInterception:
 
         assert BaseProcess.start is start
 
+    def it_restores_the_real_start_after_a_mock_saved_the_wrapper(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        start: MockType,
+    ) -> None:
+        blocker = make_blocker(EnforcementMode.STRICT)
+        with monkeypatch.context() as patch:
+            patch.setattr(BaseProcess, 'start', mocker.stub())
+            blocker.deactivate()
+        make_blocker(EnforcementMode.STRICT)
+
+        blocker.deactivate()
+
+        assert BaseProcess.start is start
+
     def it_leaves_the_process_class_alone(
         self,
         make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],

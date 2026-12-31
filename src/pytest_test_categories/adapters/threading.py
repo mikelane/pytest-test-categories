@@ -38,6 +38,10 @@ from typing import TYPE_CHECKING
 
 from pydantic import Field
 
+from pytest_test_categories.adapters.network import (
+    mark_wrapper,
+    unwrap_leftover,
+)
 from pytest_test_categories.ports.network import EnforcementMode
 from pytest_test_categories.ports.threading import ThreadMonitorPort
 from pytest_test_categories.types import TestSize
@@ -118,7 +122,9 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
         self.current_enforcement_mode = enforcement_mode
 
         object.__setattr__(self, '_original_thread_class', threading.Thread)
-        object.__setattr__(self, '_original_thread_pool_executor_init', concurrent.futures.ThreadPoolExecutor.__init__)
+        object.__setattr__(
+            self, '_original_thread_pool_executor_init', unwrap_leftover(concurrent.futures.ThreadPoolExecutor.__init__)
+        )
         object.__setattr__(self, '_original_process_pool_executor', concurrent.futures.ProcessPoolExecutor)
 
         threading.Thread = self._create_patched_thread_class()  # type: ignore[misc,assignment]
@@ -235,7 +241,7 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
                 )
             original_init(executor, *args, **kwargs)
 
-        return monitored_init
+        return mark_wrapper(monitored_init, original_init, self)
 
     def _create_patched_process_pool_executor(self) -> type:
         """Create a ProcessPoolExecutor class that emits warnings on creation.

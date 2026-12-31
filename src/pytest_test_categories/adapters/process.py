@@ -60,6 +60,10 @@ from typing import (
 
 from pydantic import Field
 
+from pytest_test_categories.adapters.network import (
+    mark_wrapper,
+    unwrap_leftover,
+)
 from pytest_test_categories.exceptions import SubprocessViolationError
 from pytest_test_categories.ports.network import (
     BlockerState,
@@ -173,7 +177,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
         object.__setattr__(self, '_original_check_output', subprocess.check_output)
         object.__setattr__(self, '_original_os_system', os.system)
         object.__setattr__(self, '_original_os_popen', os.popen)
-        object.__setattr__(self, '_original_process_start', BaseProcess.start)
+        object.__setattr__(self, '_original_process_start', unwrap_leftover(BaseProcess.start))
 
         # Install patches
         subprocess.Popen = self._create_patched_popen()  # type: ignore[misc,assignment]
@@ -189,7 +193,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
     def _patch_os_process_functions(self) -> None:
         """Wrap every os.exec* and os.spawn* function this platform provides."""
         names = (*_EXEC_FUNCTIONS, *_SPAWN_FUNCTIONS)
-        originals = {name: getattr(os, name) for name in names if hasattr(os, name)}
+        originals = {name: unwrap_leftover(getattr(os, name)) for name in names if hasattr(os, name)}
         object.__setattr__(self, '_original_os_process_functions', originals)
         object.__setattr__(self, '_activation_pid', os.getpid())
         for name, original in originals.items():
@@ -587,7 +591,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
             with blocker._delegating():  # noqa: SLF001
                 return original(*args, **kwargs)
 
-        return patched_os_process_function
+        return mark_wrapper(patched_os_process_function, original, self)
 
     def _create_patched_process_start(self) -> Callable[..., None]:
         """Create a BaseProcess.start wrapper that intercepts worker processes.
@@ -605,7 +609,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
                 blocker._check_process_start(process)  # noqa: SLF001
             original_start(process)
 
-        return patched_start
+        return mark_wrapper(patched_start, original_start, self)
 
     def _check_process_start(self, process: BaseProcess) -> None:
         target = getattr(process, '_target', None)

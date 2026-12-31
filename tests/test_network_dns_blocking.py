@@ -6,6 +6,7 @@ functions with stubs before a blocker wraps them.
 
 from __future__ import annotations
 
+import functools
 import socket
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
@@ -292,3 +293,89 @@ class DescribeDnsLookupBlockingEndToEnd:
 
         result.assert_outcomes(passed=3, failed=1)
         result.stdout.fnmatch_lines(['*NetworkAccessViolationError*', '*example.com*'])
+
+
+@pytest.mark.small
+class DescribeLeftoverLookupWrappers:
+    @pytest.mark.parametrize('name', LOOKUPS)
+    def it_restores_the_real_function_however_often_a_mock_saved_the_wrapper(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+        blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+        name: str,
+    ) -> None:
+        with blocking(EnforcementMode.STRICT) as blocker:
+            blocker.deactivate()
+            before = getattr(socket, name)
+            blocker.activate(TestSize.SMALL, EnforcementMode.STRICT)
+            with monkeypatch.context() as patch:
+                patch.setattr(socket, name, mocker.stub())
+                blocker.deactivate()
+            blocker.activate(TestSize.SMALL, EnforcementMode.STRICT)
+
+            blocker.deactivate()
+
+            assert getattr(socket, name) is before
+
+    def it_records_one_violation_after_a_wrapper_was_left_behind(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+        blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+        violations: MockType,
+    ) -> None:
+        with blocking(EnforcementMode.WARN) as blocker:
+            with monkeypatch.context() as patch:
+                patch.setattr(socket, 'getaddrinfo', mocker.stub())
+                blocker.deactivate()
+            blocker.activate(TestSize.SMALL, EnforcementMode.WARN)
+
+            socket.getaddrinfo('example.com', 80)
+
+        violations.assert_called_once()
+
+    def it_keeps_a_mock_that_is_in_place_at_activation(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+        blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+    ) -> None:
+        with blocking(EnforcementMode.WARN) as blocker:
+            blocker.deactivate()
+            mock = mocker.MagicMock()
+            monkeypatch.setattr(socket, 'getaddrinfo', mock)
+            blocker.activate(TestSize.SMALL, EnforcementMode.WARN)
+
+            socket.getaddrinfo('example.com', 80)
+            blocker.deactivate()
+
+            assert socket.getaddrinfo is mock
+
+        mock.assert_called_once_with('example.com', 80)
+
+    def it_keeps_a_decorator_that_copied_the_attributes_of_a_wrapper(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+    ) -> None:
+        with blocking(EnforcementMode.WARN) as blocker:
+            decorated = functools.wraps(socket.getaddrinfo)(lambda *_: 'decorated')
+            blocker.deactivate()
+            monkeypatch.setattr(socket, 'getaddrinfo', decorated)
+            blocker.activate(TestSize.SMALL, EnforcementMode.WARN)
+
+            assert str(socket.getaddrinfo('example.com', 80)) == 'decorated'
+
+    def it_keeps_the_wrapper_of_a_blocker_that_is_still_active(
+        self,
+        blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+    ) -> None:
+        with blocking(EnforcementMode.STRICT):
+            outer = socket.getaddrinfo
+            inner = SocketPatchingNetworkBlocker()
+            inner.activate(TestSize.SMALL, EnforcementMode.STRICT)
+
+            inner.deactivate()
+
+            assert socket.getaddrinfo is outer

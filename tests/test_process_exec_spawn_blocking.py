@@ -288,6 +288,24 @@ class DescribeExecInterception:
 
         violations.assert_not_called()
 
+    def it_restores_the_real_function_after_a_mock_saved_the_wrapper(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+        exec_primitives: MockerFixture,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+    ) -> None:
+        before = os.execv
+        blocker = make_blocker(EnforcementMode.STRICT)
+        with monkeypatch.context() as patch:
+            patch.setattr(os, 'execv', mocker.stub())
+            blocker.deactivate()
+        make_blocker(EnforcementMode.STRICT)
+
+        blocker.deactivate()
+
+        assert os.execv is before
+
     def it_passes_through_without_a_violation_in_a_forked_child(
         self,
         mocker: MockerFixture,
