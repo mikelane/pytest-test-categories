@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from pytest_test_categories.exceptions import NetworkAccessViolationError
+from pytest_test_categories.exceptions import (
+    NetworkAccessViolationError,
+    SubprocessViolationError,
+)
 from pytest_test_categories.types import TestSize
 
 
@@ -29,3 +32,24 @@ class DescribeNetworkAccessViolationRemediation:
             'Use dependency injection to provide a fake HTTP client',
             'Change test category to @pytest.mark.medium (if network access is required)',
         ]
+
+
+def _worker_violation() -> SubprocessViolationError:
+    return SubprocessViolationError(TestSize.SMALL, 'test_x.py::it_x', '_process_worker', (), 'multiprocessing.Process')
+
+
+@pytest.mark.small
+class DescribeMultiprocessingViolationMessage:
+    def it_does_not_claim_the_worker_has_no_arguments(self) -> None:
+        assert _worker_violation().what_happened == 'Attempted multiprocessing.Process: _process_worker'
+
+    def it_advises_mocking_whatever_starts_the_process(self) -> None:
+        assert _worker_violation().remediation[0] == (
+            'Mock the pool, executor or manager that starts the process, or multiprocessing.Process, '
+            'using pytest-mock (mocker.patch)'
+        )
+
+    def it_still_says_that_a_command_has_no_arguments(self) -> None:
+        error = SubprocessViolationError(TestSize.SMALL, 'test_x.py::it_x', 'ls', (), 'subprocess.run')
+
+        assert error.what_happened == 'Attempted subprocess.run: ls (no args)'

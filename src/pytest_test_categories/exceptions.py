@@ -295,7 +295,9 @@ class SubprocessViolationError(HermeticityViolationError):
 
         args_str = ' '.join(command_args) if command_args else '(no args)'
         remediation = self._get_remediation(test_size, method)
-        what_happened = f'Attempted {method}: {command} {args_str}'
+        # A worker process is named, but its arguments are never inspected
+        attempted = command if method == 'multiprocessing.Process' else f'{command} {args_str}'
+        what_happened = f'Attempted {method}: {attempted}'
 
         super().__init__(
             test_size=test_size,
@@ -309,8 +311,14 @@ class SubprocessViolationError(HermeticityViolationError):
     def _get_remediation(test_size: TestSize, method: str) -> list[str]:
         """Get remediation suggestions based on test size and spawn method."""
         if test_size == TestSize.SMALL:
+            mock_advice = f'Mock {method} using pytest-mock (mocker.patch)'
+            if method == 'multiprocessing.Process':
+                mock_advice = (
+                    'Mock the pool, executor or manager that starts the process, or multiprocessing.Process, '
+                    'using pytest-mock (mocker.patch)'
+                )
             suggestions = [
-                f'Mock {method} using pytest-mock (mocker.patch)',
+                mock_advice,
                 'Use dependency injection to provide a fake command executor',
                 'Test the logic that prepares subprocess arguments, not the spawn itself',
             ]
