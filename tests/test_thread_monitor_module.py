@@ -689,6 +689,21 @@ class DescribeThreadWarningLocation:
         monitor.deactivate()
         assert (caught[0].filename, caught[0].lineno) == (__file__, create.__code__.co_firstlineno)
 
+    @pytest.mark.parametrize('mocked', ['inspect.currentframe', 'sys._getframe'])
+    def it_points_at_the_creating_line_when_the_test_mocks_the_frame_lookup(
+        self, mocker: MockerFixture, mocked: str
+    ) -> None:
+        monitor = ThreadPatchingMonitor()
+        monitor.activate(TestSize.SMALL, EnforcementMode.WARN)
+        mocker.patch(mocked, return_value=None)
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            threading.Thread(target=print)
+
+        monitor.deactivate()
+        assert caught[0].filename == __file__
+
 
 @pytest.mark.medium
 class DescribeThreadWarningEndToEnd:

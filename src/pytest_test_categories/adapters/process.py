@@ -86,6 +86,8 @@ if TYPE_CHECKING:
 
 # Bound at import so that a test mocking os.getpid cannot pass itself off as a forked child
 _getpid = os.getpid
+_fsdecode = os.fsdecode
+_index = operator.index
 
 _EXEC_FUNCTIONS = ('execl', 'execle', 'execlp', 'execlpe', 'execv', 'execve', 'execvp', 'execvpe')
 _SPAWN_FUNCTIONS = ('spawnl', 'spawnle', 'spawnlp', 'spawnlpe', 'spawnv', 'spawnve', 'spawnvp', 'spawnvpe')
@@ -125,16 +127,16 @@ def _describe_os_call(
         argv = argv[:-1]
     if not isinstance(argv, list | tuple) or not all(isinstance(arg, str | bytes | os.PathLike) for arg in argv):
         return None
-    arguments = tuple(os.fsdecode(arg) for arg in argv[1:])
+    arguments = tuple(_fsdecode(arg) for arg in argv[1:])
     if isinstance(file, str | bytes | os.PathLike):
-        return os.fsdecode(file), arguments
+        return _fsdecode(file), arguments
     descriptor = _descriptor_number(file) if name in _DESCRIPTOR_FUNCTIONS else None
     return None if descriptor is None else (str(descriptor), arguments)
 
 
 def _descriptor_number(file: object) -> int | None:
     try:
-        return operator.index(file)  # type: ignore[arg-type]
+        return _index(file)  # type: ignore[arg-type]
     except TypeError:
         return None
 

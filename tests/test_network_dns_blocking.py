@@ -104,6 +104,22 @@ class DescribeDnsLookupBlocking:
         resolver[name].assert_not_called()
 
     @pytest.mark.parametrize(
+        ('mocked', 'side_effect'),
+        [('ipaddress.ip_address', None), ('socket.inet_aton', None), ('operator.index', TypeError)],
+    )
+    def it_fails_a_lookup_when_the_test_mocks_a_function_the_check_uses(
+        self,
+        mocker: MockerFixture,
+        blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+        mocked: str,
+        side_effect: type[Exception] | None,
+    ) -> None:
+        mocker.patch(mocked, side_effect=side_effect)
+
+        with blocking(EnforcementMode.STRICT), pytest.raises(NetworkAccessViolationError):
+            socket.getaddrinfo('example.com', 80)
+
+    @pytest.mark.parametrize(
         ('name', 'call_args'),
         [
             ('gethostbyname', ('93.184.216.34',)),

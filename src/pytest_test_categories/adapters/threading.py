@@ -32,7 +32,7 @@ See Also:
 from __future__ import annotations
 
 import concurrent.futures
-import inspect
+import sys
 import threading
 import warnings
 from typing import TYPE_CHECKING
@@ -52,10 +52,14 @@ from pytest_test_categories.types import TestSize
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from types import FrameType
 
 
 # Captured at import, before any test can have mocked them. The initializer is patched on
 # this class, so that mocking concurrent.futures.ThreadPoolExecutor does not redirect it.
+# Bound at import: a test may mock these, and the check runs while its mocks are in place
+_getframe = sys._getframe  # noqa: SLF001
+
 _REAL_THREAD = threading.Thread
 _REAL_PROCESS_POOL_EXECUTOR = concurrent.futures.ProcessPoolExecutor
 _ThreadPoolExecutor = concurrent.futures.ThreadPoolExecutor
@@ -72,7 +76,7 @@ def _stacklevel_of_thread_creator() -> int:
     The depth varies: threading.Timer, for one, adds a frame of its own.
 
     """
-    frame = inspect.currentframe()
+    frame: FrameType | None = _getframe()
     level = 0
     while frame is not None and frame.f_globals.get('__name__') in _THREAD_CREATING_MODULES:
         frame = frame.f_back

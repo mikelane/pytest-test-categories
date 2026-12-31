@@ -631,6 +631,32 @@ class DescribeFileDescriptorCalls:
 
         assert (exc_info.value.command, exc_info.value.command_args) == ('987654', ('-x',))
 
+    def it_reports_a_descriptor_when_the_test_mocks_operator_index(
+        self,
+        mocker: MockerFixture,
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+    ) -> None:
+        _register_as_real(mocker, {'execve': mocker.patch.object(os, 'execve', create=True)})
+        activate_blocker(EnforcementMode.STRICT)
+        mocker.patch('operator.index', side_effect=TypeError)
+
+        with pytest.raises(SubprocessViolationError):
+            getattr(os, 'execve')(987654, ['tool'], {})  # noqa: B009
+
+    def it_reports_the_real_program_when_the_test_mocks_fsdecode(
+        self,
+        mocker: MockerFixture,
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+    ) -> None:
+        _register_as_real(mocker, {'execve': mocker.patch.object(os, 'execve', create=True)})
+        activate_blocker(EnforcementMode.STRICT)
+        mocker.patch('os.fsdecode', return_value='mocked')
+
+        with pytest.raises(SubprocessViolationError) as exc_info:
+            getattr(os, 'execve')('/bin/tool', ['tool', '-x'], {})  # noqa: B009
+
+        assert (exc_info.value.command, exc_info.value.command_args) == ('/bin/tool', ('-x',))
+
     def it_leaves_an_operand_that_is_neither_a_path_nor_a_descriptor_to_the_function(
         self,
         mocker: MockerFixture,

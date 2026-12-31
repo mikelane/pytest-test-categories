@@ -62,6 +62,11 @@ _Host = str | bytes | bytearray
 
 _SOCKADDR_LENGTHS = range(2, 5)
 
+# Bound at import: a test may mock these, and the check runs while its mocks are in place
+_ip_address = ipaddress.ip_address
+_inet_aton = socket.inet_aton
+_index = operator.index
+
 
 def _host_name(host: _Host) -> str:
     return host if isinstance(host, str) else host.decode(errors='replace')
@@ -69,7 +74,7 @@ def _host_name(host: _Host) -> str:
 
 def _is_address_literal(host: str) -> bool:
     try:
-        ipaddress.ip_address(host)
+        _ip_address(host)
     except ValueError:
         return _is_legacy_ipv4(host)
     return True
@@ -81,7 +86,7 @@ def _is_legacy_ipv4(host: str) -> bool:
     if any(character.isspace() for character in host):
         return False
     try:
-        socket.inet_aton(host)
+        _inet_aton(host)
     except (OSError, ValueError):
         return False
     return True
@@ -121,7 +126,7 @@ def _getaddrinfo_target(  # noqa: PLR0913 - mirrors socket.getaddrinfo
     if not isinstance(port, int | str | bytes | None):
         return None
     for number in (family, type, proto, flags):
-        operator.index(number)
+        _index(number)
     name = _resolvable_host(host)
     if name is None or flags & socket.AI_NUMERICHOST:
         return None
@@ -132,8 +137,8 @@ def _getnameinfo_target(sockaddr: object, flags: int, /) -> tuple[str, int] | No
     if not isinstance(sockaddr, tuple) or len(sockaddr) not in _SOCKADDR_LENGTHS:
         return None
     host, *numbers = sockaddr
-    port, *_ = [operator.index(number) for number in numbers]
-    if not isinstance(host, str) or operator.index(flags) & socket.NI_NUMERICHOST:
+    port, *_ = [_index(number) for number in numbers]
+    if not isinstance(host, str) or _index(flags) & socket.NI_NUMERICHOST:
         return None
     return host, port
 
