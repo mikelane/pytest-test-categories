@@ -511,6 +511,20 @@ class DescribeInitializerReplacedBeforeActivation:
 
 
 @pytest.mark.medium
+class DescribeInitializerForLargerTests:
+    @pytest.mark.parametrize('size', [TestSize.MEDIUM, TestSize.LARGE])
+    def it_does_not_install_a_wrapper(self, size: TestSize) -> None:
+        original = concurrent.futures.ThreadPoolExecutor.__init__
+        monitor = ThreadPatchingMonitor()
+        monitor.activate(size, EnforcementMode.STRICT)
+
+        during = concurrent.futures.ThreadPoolExecutor.__init__
+        monitor.deactivate()
+
+        assert during is original
+
+
+@pytest.mark.medium
 class DescribeWrappersKeptAfterASmallTest:
     def it_stays_silent_after_deactivation(self) -> None:
         monitor = ThreadPatchingMonitor()

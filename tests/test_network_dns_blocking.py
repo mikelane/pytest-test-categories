@@ -502,3 +502,61 @@ class DescribeLookupsReplacedBeforeActivation:
 
         assert (during, getattr(socket, name)) == (replacement, replacement)
         violations.assert_not_called()
+
+
+@pytest.mark.small
+class DescribeLookupsForLargerTests:
+    @pytest.mark.parametrize('name', LOOKUPS)
+    @pytest.mark.parametrize('size', [TestSize.MEDIUM, TestSize.LARGE])
+    def it_does_not_install_wrappers(
+        self,
+        blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+        resolver: dict[str, MockType],
+        size: TestSize,
+        name: str,
+    ) -> None:
+        with blocking(EnforcementMode.STRICT, size):
+            assert getattr(socket, name) is resolver[name]
+
+    def it_removes_a_wrapper_left_behind_by_a_small_test(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mocker: MockerFixture,
+        blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+        resolver: dict[str, MockType],
+    ) -> None:
+        with blocking(EnforcementMode.STRICT) as blocker:
+            with monkeypatch.context() as patch:
+                patch.setattr(socket, 'getaddrinfo', mocker.stub())
+                blocker.deactivate()
+
+            blocker.activate(TestSize.MEDIUM, EnforcementMode.STRICT)
+
+            assert socket.getaddrinfo is resolver['getaddrinfo']
+
+
+SENDABLE_LOOKUP_FILE = """
+import pickle
+import socket
+
+import pytest
+
+
+@pytest.mark.medium
+def it_can_send_a_lookup_function_to_a_worker():
+    assert pickle.loads(pickle.dumps(socket.gethostbyname)) is socket.gethostbyname
+"""
+
+
+@pytest.mark.medium
+class DescribeLookupFunctionsInMediumTests:
+    def it_leaves_them_picklable(self, pytester: pytest.Pytester) -> None:
+        pytester.makepyfile(test_lookups=SENDABLE_LOOKUP_FILE)
+        pytester.makeini('[pytest]\npython_functions = it_*\n')
+
+        result = pytester.runpytest_subprocess(
+            '--test-categories-enforcement=strict',
+            '--test-categories-distribution-enforcement=off',
+        )
+
+        result.assert_outcomes(passed=1)

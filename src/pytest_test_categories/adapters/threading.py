@@ -143,8 +143,11 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
         concurrent.futures.ProcessPoolExecutor = self._create_patched_process_pool_executor()  # type: ignore[misc,assignment]
 
     def _patch_executor_init(self) -> None:
-        if object.__getattribute__(self, '_original_thread_pool_executor_init') is not None:
-            _ThreadPoolExecutor.__init__ = self._create_patched_thread_pool_executor_init()  # type: ignore[method-assign]
+        original = object.__getattribute__(self, '_original_thread_pool_executor_init')
+        if original is not None:
+            guarded = self.current_test_size == TestSize.SMALL
+            wrapper = self._create_patched_thread_pool_executor_init() if guarded else original
+            _ThreadPoolExecutor.__init__ = wrapper  # type: ignore[method-assign]
 
     def _do_deactivate(self) -> None:
         """Restore the original threading classes.

@@ -350,3 +350,17 @@ class DescribeProcessStartReplacedBeforeActivation:
 
         assert (during, BaseProcess.start) == (replacement, replacement)
         violations.assert_not_called()
+
+
+@pytest.mark.medium
+class DescribeProcessStartForLargerTests:
+    @pytest.mark.parametrize('size', [TestSize.MEDIUM, TestSize.LARGE])
+    def it_does_not_install_a_wrapper(self, size: TestSize) -> None:
+        original = BaseProcess.start
+        blocker = SubprocessPatchingBlocker()
+        blocker.activate(size, EnforcementMode.STRICT)
+
+        during = BaseProcess.start
+        blocker.deactivate()
+
+        assert during is original

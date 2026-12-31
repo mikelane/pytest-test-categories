@@ -218,8 +218,11 @@ class SocketPatchingNetworkBlocker(NetworkBlockerPort):
             if (original := patchable_original(getattr(socket, name), real)) is not None
         }
         object.__setattr__(self, '_original_lookups', originals)
+        # Only small tests are restricted. Others get the originals, which clears
+        # leftover wrappers and keeps the functions picklable.
+        guarded = self.current_test_size == TestSize.SMALL
         for name, original in originals.items():
-            setattr(socket, name, self._create_patched_lookup(name, original))
+            setattr(socket, name, self._create_patched_lookup(name, original) if guarded else original)
 
     def _restore_lookups(self) -> None:
         for name, original in object.__getattribute__(self, '_original_lookups').items():

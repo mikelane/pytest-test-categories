@@ -534,3 +534,17 @@ class DescribeOsFunctionsReplacedBeforeActivation:
 
         assert (during, getattr(os, name)) == (replacement, replacement)
         violations.assert_not_called()
+
+
+@pytest.mark.medium
+class DescribeOsFunctionsForLargerTests:
+    @pytest.mark.parametrize('size', [TestSize.MEDIUM, TestSize.LARGE])
+    def it_does_not_install_wrappers(self, size: TestSize) -> None:
+        originals = _current_functions(EXEC_FAMILY)
+        blocker = SubprocessPatchingBlocker()
+        blocker.activate(size, EnforcementMode.STRICT)
+
+        during = _current_functions(EXEC_FAMILY)
+        blocker.deactivate()
+
+        assert during == originals

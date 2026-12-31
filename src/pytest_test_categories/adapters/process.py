@@ -217,8 +217,10 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
         self._patch_os_process_functions()
 
     def _patch_process_start(self) -> None:
-        if object.__getattribute__(self, '_original_process_start') is not None:
-            BaseProcess.start = self._create_patched_process_start()  # type: ignore[method-assign]
+        original = object.__getattribute__(self, '_original_process_start')
+        if original is not None:
+            guarded = self.current_test_size == TestSize.SMALL
+            BaseProcess.start = self._create_patched_process_start() if guarded else original  # type: ignore[method-assign]
 
     def _patch_os_process_functions(self) -> None:
         """Wrap every os.exec* and os.spawn* function this platform provides."""
@@ -229,8 +231,9 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
         }
         object.__setattr__(self, '_original_os_process_functions', originals)
         object.__setattr__(self, '_activation_pid', _getpid())
+        guarded = self.current_test_size == TestSize.SMALL
         for name, original in originals.items():
-            setattr(os, name, self._create_patched_os_process_function(name, original))
+            setattr(os, name, self._create_patched_os_process_function(name, original) if guarded else original)
 
     def _do_deactivate(self) -> None:
         """Restore the original subprocess/os functions.
