@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import _thread
 import gc
 import threading
 import weakref
@@ -61,12 +62,27 @@ class ParkedThread:
         return self._results[0]
 
 
+class ForeignThread:
+    """A thread started behind the back of ``threading``."""
+
+    def __init__(self, task: Callable[[], object]) -> None:
+        """Run the task on a new low-level thread and wait for it."""
+        self._done = threading.Event()
+        self.results: list[object] = []
+        _thread.start_new_thread(self._run, (task,))
+        self._done.wait(5)
+
+    def _run(self, task: Callable[[], object]) -> None:
+        self.results.append(task())
+        self._done.set()
+
+
+FAKE_CALLS = frozenset({(spawn_worker.__code__, management_loop.__code__)})
+
+
 @pytest.fixture
-def replacement(mocker: MockerFixture) -> StdlibWorkerReplacement:
-    mocker.patch.object(
-        worker_replacement, 'REPLACEMENT_CALLS', frozenset({(spawn_worker.__code__, management_loop.__code__)})
-    )
-    return StdlibWorkerReplacement()
+def replacement() -> StdlibWorkerReplacement:
+    return StdlibWorkerReplacement(FAKE_CALLS)
 
 
 @pytest.mark.medium
@@ -100,6 +116,50 @@ class DescribeStdlibWorkerReplacement:
         replacement.remember_running_threads()
 
         assert thread.run() is False
+
+    def it_ignores_the_thread_that_takes_the_snapshot(self, replacement: StdlibWorkerReplacement) -> None:
+        replacement.remember_running_threads()
+
+        assert management_loop(replacement) is False
+
+    def it_recognizes_a_predating_thread_when_a_test_mocks_get_ident(
+        self, replacement: StdlibWorkerReplacement, mocker: MockerFixture
+    ) -> None:
+        thread = ParkedThread(lambda: management_loop(replacement))
+        replacement.remember_running_threads()
+        mocker.patch('threading.get_ident', return_value=42)
+
+        assert thread.run() is True
+
+    def it_stops_counting_the_ident_of_a_thread_that_has_finished(self) -> None:
+        finish = threading.Event()
+        thread = threading.Thread(target=finish.wait, args=(5,))
+        thread.start()
+        replacement = StdlibWorkerReplacement(FAKE_CALLS, current_ident=lambda: thread.ident)
+        replacement.remember_running_threads()
+
+        finish.set()
+        thread.join(5)
+
+        assert management_loop(replacement) is False
+
+    def it_never_counts_the_ident_of_a_thread_that_threading_did_not_start(self) -> None:
+        foreign = ForeignThread(threading.current_thread)
+        replacement = StdlibWorkerReplacement(
+            FAKE_CALLS,
+            current_ident=lambda: foreign.results[0].ident,  # type: ignore[attr-defined]
+        )
+        replacement.remember_running_threads()
+
+        assert management_loop(replacement) is False
+
+    def it_registers_no_thread_when_asked_from_a_foreign_thread(self, replacement: StdlibWorkerReplacement) -> None:
+        replacement.remember_running_threads()
+        threads_before = threading.enumerate()
+
+        ForeignThread(lambda: management_loop(replacement))
+
+        assert threading.enumerate() == threads_before
 
     def it_lets_a_remembered_thread_be_garbage_collected_once_it_finishes(
         self, replacement: StdlibWorkerReplacement
@@ -189,6 +249,15 @@ import pytest
 def it_runs(mocker, tmp_path):
     mocker.patch('threading.current_thread', return_value=types.SimpleNamespace(name='worker-1'))
     (tmp_path / 'log.txt').write_text(threading.current_thread().name)
+""",
+    'get_ident': """
+import pytest
+
+
+@pytest.mark.small
+def it_runs(mocker, tmp_path):
+    mocker.patch('threading.get_ident', return_value=42)
+    (tmp_path / 'log.txt').write_text('x')
 """,
     '_getframe': """
 import pytest
