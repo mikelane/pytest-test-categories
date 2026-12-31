@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from pytest_test_categories.adapters import process as process_adapter
 from pytest_test_categories.adapters.process import SubprocessPatchingBlocker
 from pytest_test_categories.exceptions import SubprocessViolationError
 from pytest_test_categories.ports.network import EnforcementMode
@@ -269,7 +270,7 @@ class DescribeProcessStartInterception:
         violations: MockType,
     ) -> None:
         make_blocker(EnforcementMode.STRICT)
-        mocker.patch.object(os, 'getpid', return_value=os.getpid() + 1)
+        mocker.patch.object(process_adapter, '_getpid', return_value=os.getpid() + 1)
 
         multiprocessing.Process().start()
 

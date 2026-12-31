@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from pytest_test_categories.adapters import process as process_adapter
 from pytest_test_categories.adapters.process import SubprocessPatchingBlocker
 from pytest_test_categories.exceptions import SubprocessViolationError
 from pytest_test_categories.ports.network import EnforcementMode
@@ -306,6 +307,18 @@ class DescribeExecInterception:
 
         assert os.execv is before
 
+    def it_stays_in_force_when_a_test_mocks_getpid(
+        self,
+        mocker: MockerFixture,
+        exec_primitives: MockerFixture,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+    ) -> None:
+        make_blocker(EnforcementMode.STRICT)
+        mocker.patch('os.getpid', return_value=4242)
+
+        with pytest.raises(SubprocessViolationError):
+            os.execv('/bin/tool', ['tool'])
+
     def it_passes_through_without_a_violation_in_a_forked_child(
         self,
         mocker: MockerFixture,
@@ -314,7 +327,7 @@ class DescribeExecInterception:
         violations: MockType,
     ) -> None:
         make_blocker(EnforcementMode.STRICT)
-        mocker.patch.object(os, 'getpid', return_value=os.getpid() + 1)
+        mocker.patch.object(process_adapter, '_getpid', return_value=os.getpid() + 1)
 
         with pytest.raises(FileNotFoundError):
             os.execv('/bin/tool', ['tool'])

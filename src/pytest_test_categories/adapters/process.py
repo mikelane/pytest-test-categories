@@ -78,6 +78,9 @@ if TYPE_CHECKING:
         Iterator,
     )
 
+# Bound at import so that a test mocking os.getpid cannot pass itself off as a forked child
+_getpid = os.getpid
+
 _EXEC_FUNCTIONS = ('execl', 'execle', 'execlp', 'execlpe', 'execv', 'execve', 'execvp', 'execvpe')
 _SPAWN_FUNCTIONS = ('spawnl', 'spawnle', 'spawnlp', 'spawnlpe', 'spawnv', 'spawnve', 'spawnvp', 'spawnvpe')
 
@@ -195,7 +198,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
         names = (*_EXEC_FUNCTIONS, *_SPAWN_FUNCTIONS)
         originals = {name: unwrap_leftover(getattr(os, name)) for name in names if hasattr(os, name)}
         object.__setattr__(self, '_original_os_process_functions', originals)
-        object.__setattr__(self, '_activation_pid', os.getpid())
+        object.__setattr__(self, '_activation_pid', _getpid())
         for name, original in originals.items():
             setattr(os, name, self._create_patched_os_process_function(name, original))
 
@@ -538,7 +541,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
 
         """
         activation_pid = object.__getattribute__(self, '_activation_pid')
-        return self.state == BlockerState.ACTIVE and os.getpid() == activation_pid
+        return self.state == BlockerState.ACTIVE and _getpid() == activation_pid
 
     def _must_pass_through(self) -> bool:
         """Check whether an os.exec* or os.spawn* call was already handled or is not guarded.
