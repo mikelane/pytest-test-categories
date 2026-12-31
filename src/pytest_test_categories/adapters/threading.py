@@ -42,7 +42,10 @@ from pytest_test_categories.adapters.patching import (
     mark_wrapper,
     unwrap_leftover,
 )
-from pytest_test_categories.ports.network import EnforcementMode
+from pytest_test_categories.ports.network import (
+    BlockerState,
+    EnforcementMode,
+)
 from pytest_test_categories.ports.threading import ThreadMonitorPort
 from pytest_test_categories.types import TestSize
 
@@ -99,7 +102,7 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
             True if monitoring is active and test is SMALL, False otherwise.
 
         """
-        return self.current_test_size == TestSize.SMALL
+        return self.state == BlockerState.ACTIVE and self.current_test_size == TestSize.SMALL
 
     def _do_activate(self, test_size: TestSize, enforcement_mode: EnforcementMode) -> None:
         """Install threading wrappers to intercept thread creation.

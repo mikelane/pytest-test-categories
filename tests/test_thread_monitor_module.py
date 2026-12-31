@@ -467,6 +467,21 @@ class DescribeLeftoverExecutorWrapper:
 
 
 @pytest.mark.medium
+class DescribeWrappersKeptAfterASmallTest:
+    def it_stays_silent_after_deactivation(self) -> None:
+        monitor = ThreadPatchingMonitor()
+        monitor.activate(TestSize.SMALL, EnforcementMode.STRICT)
+        kept_thread_class = threading.Thread
+        monitor.deactivate()
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            kept_thread_class(target=print)
+
+        assert (caught, monitor.is_monitoring) == ([], False)
+
+
+@pytest.mark.medium
 class DescribeThreadWarningEndToEnd:
     @pytest.mark.parametrize('mode', ['strict', 'warn'])
     @pytest.mark.parametrize(
