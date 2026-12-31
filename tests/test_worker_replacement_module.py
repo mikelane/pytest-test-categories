@@ -122,6 +122,15 @@ class DescribeStdlibWorkerReplacement:
 
         assert management_loop(replacement) is False
 
+    def it_ignores_the_thread_that_takes_the_snapshot_when_get_ident_is_mocked(
+        self, replacement: StdlibWorkerReplacement, mocker: MockerFixture
+    ) -> None:
+        mocker.patch('threading.get_ident', return_value=42)
+
+        replacement.remember_running_threads()
+
+        assert management_loop(replacement) is False
+
     def it_recognizes_a_predating_thread_when_a_test_mocks_get_ident(
         self, replacement: StdlibWorkerReplacement, mocker: MockerFixture
     ) -> None:
