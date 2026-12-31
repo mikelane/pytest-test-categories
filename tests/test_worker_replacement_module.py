@@ -1,0 +1,106 @@
+"""Tests for recognizing the standard library replacing a pool worker."""
+
+from __future__ import annotations
+
+import threading
+from typing import TYPE_CHECKING
+
+import pytest
+
+from pytest_test_categories.adapters import worker_replacement
+from pytest_test_categories.adapters.worker_replacement import StdlibWorkerReplacement
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from pytest_mock import MockerFixture
+
+
+def spawn_worker(replacement: StdlibWorkerReplacement) -> bool:
+    return replacement.is_happening_here()
+
+
+def management_loop(replacement: StdlibWorkerReplacement) -> bool:
+    return spawn_worker(replacement)
+
+
+def done_callback(replacement: StdlibWorkerReplacement) -> bool:
+    return spawn_worker(replacement)
+
+
+def management_loop_running_a_callback(replacement: StdlibWorkerReplacement) -> bool:
+    return done_callback(replacement)
+
+
+class ParkedThread:
+    """A thread that starts now and runs its task when asked to."""
+
+    def __init__(self, task: Callable[[], bool]) -> None:
+        """Start the thread, which waits until ``run`` is called."""
+        self._go = threading.Event()
+        self._results: list[bool] = []
+        self._thread = threading.Thread(target=self._run_when_asked, args=(task,))
+        self._thread.start()
+
+    def _run_when_asked(self, task: Callable[[], bool]) -> None:
+        self._go.wait(5)
+        self._results.append(task())
+
+    def run(self) -> bool:
+        self._go.set()
+        self._thread.join(5)
+        return self._results[0]
+
+
+@pytest.fixture
+def replacement(mocker: MockerFixture) -> StdlibWorkerReplacement:
+    mocker.patch.object(
+        worker_replacement, '_REPLACEMENT_CALLS', frozenset({(spawn_worker.__code__, management_loop.__code__)})
+    )
+    return StdlibWorkerReplacement()
+
+
+@pytest.mark.medium
+class DescribeStdlibWorkerReplacement:
+    def it_recognizes_a_management_thread_that_predates_the_snapshot(
+        self, replacement: StdlibWorkerReplacement
+    ) -> None:
+        thread = ParkedThread(lambda: management_loop(replacement))
+
+        replacement.remember_running_threads()
+
+        assert thread.run() is True
+
+    def it_ignores_a_management_thread_started_after_the_snapshot(self, replacement: StdlibWorkerReplacement) -> None:
+        replacement.remember_running_threads()
+
+        assert ParkedThread(lambda: management_loop(replacement)).run() is False
+
+    def it_ignores_a_direct_call_from_a_thread_that_predates_the_snapshot(
+        self, replacement: StdlibWorkerReplacement
+    ) -> None:
+        thread = ParkedThread(lambda: spawn_worker(replacement))
+
+        replacement.remember_running_threads()
+
+        assert thread.run() is False
+
+    def it_ignores_a_callback_run_by_the_management_loop(self, replacement: StdlibWorkerReplacement) -> None:
+        thread = ParkedThread(lambda: management_loop_running_a_callback(replacement))
+
+        replacement.remember_running_threads()
+
+        assert thread.run() is False
+
+
+@pytest.mark.small
+class DescribeStdlibNames:
+    def it_skips_a_call_whose_function_is_missing_from_this_python(self) -> None:
+        calls = worker_replacement.code_pairs(((ParkedThread, 'no_such_method'), (ParkedThread, 'run')))
+
+        assert calls == frozenset()
+
+    def it_skips_a_call_whose_class_is_missing_from_this_python(self) -> None:
+        calls = worker_replacement.code_pairs(((ParkedThread, 'run'), (None, 'run')))
+
+        assert calls == frozenset()

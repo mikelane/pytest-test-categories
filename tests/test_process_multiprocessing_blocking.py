@@ -154,14 +154,73 @@ def it_lets_a_forked_worker_start_processes():
 
 ENTRY_POINT_COUNT = 4 * len(START_METHODS)
 
+WORKER_REPLACING_POOL_FILE = """
+import multiprocessing
 
-def _run(pytester: pytest.Pytester, source: str, mode: str) -> pytest.RunResult:
+import pytest
+
+
+@pytest.fixture
+def pool():
+    pool = multiprocessing.get_context('METHOD').Pool(1, maxtasksperchild=1)
+    yield pool
+    pool.terminate()
+
+
+@pytest.mark.small
+def it_gets_results_from_replaced_workers(pool):
+    assert [pool.apply_async(abs, (number,)).get(timeout=20) for number in (-1, -2)] == [1, 2]
+"""
+
+WORKER_REPLACING_EXECUTOR_FILE = """
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
+
+import pytest
+
+
+@pytest.fixture
+def futures():
+    context = multiprocessing.get_context('METHOD')
+    executor = ProcessPoolExecutor(1, mp_context=context, max_tasks_per_child=1)
+    yield [executor.submit(abs, number) for number in (-1, -2)]
+    executor.shutdown(wait=False, cancel_futures=True)
+
+
+@pytest.mark.small
+def it_gets_results_from_replaced_workers(futures):
+    assert [future.result(timeout=20) for future in futures] == [1, 2]
+"""
+
+PROCESS_STARTED_FROM_A_TEST_THREAD_FILE = """
+import multiprocessing
+import threading
+
+import pytest
+
+
+@pytest.fixture
+def pool():
+    with multiprocessing.get_context('METHOD').Pool(1) as pool:
+        yield pool
+
+
+@pytest.mark.small
+def it_starts_a_process_from_a_thread(pool):
+    process = multiprocessing.get_context('METHOD').Process(target=abs, args=(1,))
+    thread = threading.Thread(target=process.start)
+    thread.start()
+    thread.join()
+"""
+
+
+def _run(pytester: pytest.Pytester, source: str, mode: str, timeout: float = 120) -> pytest.RunResult:
     pytester.makepyfile(test_workers=source)
     pytester.makeini('[pytest]\npython_functions = it_*\n')
     return pytester.runpytest_subprocess(
         f'--test-categories-enforcement={mode}',
         '--test-categories-distribution-enforcement=off',
-        timeout=120,
+        timeout=timeout,
     )
 
 
@@ -187,6 +246,26 @@ class DescribeMultiprocessingEnforcementEndToEnd:
 
         assert (result.ret, result.parseoutcomes()['passed']) == (0, ENTRY_POINT_COUNT + 2)
         result.stdout.no_fnmatch_line('*Process:*tests*')
+
+    @pytest.mark.parametrize('method', START_METHODS)
+    def it_lets_a_pool_that_predates_the_test_replace_its_workers(self, pytester: pytest.Pytester, method: str) -> None:
+        result = _run(pytester, WORKER_REPLACING_POOL_FILE.replace('METHOD', method), 'strict', timeout=30)
+
+        result.assert_outcomes(passed=1)
+
+    @pytest.mark.parametrize('method', [method for method in START_METHODS if method != 'fork'])
+    def it_lets_an_executor_that_predates_the_test_replace_its_workers(
+        self, pytester: pytest.Pytester, method: str
+    ) -> None:
+        result = _run(pytester, WORKER_REPLACING_EXECUTOR_FILE.replace('METHOD', method), 'strict', timeout=30)
+
+        result.assert_outcomes(passed=1)
+
+    @pytest.mark.parametrize('method', START_METHODS)
+    def it_blocks_a_process_started_from_a_thread_of_the_test(self, pytester: pytest.Pytester, method: str) -> None:
+        result = _run(pytester, PROCESS_STARTED_FROM_A_TEST_THREAD_FILE.replace('METHOD', method), 'strict')
+
+        result.stdout.fnmatch_lines(['*Attempted multiprocessing.Process: abs*', '1 test failed due to violations'])
 
     def it_blocks_default_and_subclassed_processes_only_when_started(self, pytester: pytest.Pytester) -> None:
         result = _run(pytester, DEFAULT_CONTEXT_FILE, 'strict')

@@ -105,6 +105,8 @@ In warn mode an `os.exec*` call is recorded and then proceeds, so it still repla
 
 The check happens when the process starts, so creating a `Process` without starting it is allowed. The violation names the worker, which for a pool, executor or manager is an internal function, so mock the pool, executor or manager that your code creates. Strict suites that use process pools in small tests may see new failures. In warn mode, a small test that starts a worker can also be reported as a filesystem violation, caused by `multiprocessing`'s own setup.
 
+A `multiprocessing.Pool` or `ProcessPoolExecutor` that already exists when the test body starts, for example one created by a fixture, may replace its workers (`maxtasksperchild`, `max_tasks_per_child`). The pool does that from a thread of its own, where a violation could not fail the test and would leave the pool hanging at shutdown, so neither the process start nor the pipe writes it needs are reported.
+
 ### Spawn Interception
 
 When a test attempts to spawn a subprocess:

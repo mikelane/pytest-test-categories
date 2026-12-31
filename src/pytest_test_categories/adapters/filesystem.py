@@ -45,8 +45,12 @@ from typing import (
     Any,
 )
 
-from pydantic import Field
+from pydantic import (
+    Field,
+    PrivateAttr,
+)
 
+from pytest_test_categories.adapters.worker_replacement import StdlibWorkerReplacement
 from pytest_test_categories.exceptions import FilesystemAccessViolationError
 from pytest_test_categories.ports.filesystem import (
     FilesystemBlockerPort,
@@ -170,6 +174,7 @@ class FilesystemPatchingBlocker(FilesystemBlockerPort):
     current_enforcement_mode: EnforcementMode | None = Field(default=None, description='Enforcement mode')
     current_allowed_paths: frozenset[Path] = Field(default_factory=frozenset, description='Allowed paths')
     current_test_nodeid: str = Field(default='', description='Test node ID')
+    _worker_replacement: StdlibWorkerReplacement = PrivateAttr(default_factory=StdlibWorkerReplacement)
 
     def model_post_init(self, context: object, /) -> None:  # noqa: ARG002
         """Initialize post-Pydantic setup, storing reference to original functions."""
@@ -195,6 +200,7 @@ class FilesystemPatchingBlocker(FilesystemBlockerPort):
         self.current_test_size = test_size
         self.current_enforcement_mode = enforcement_mode
         self.current_allowed_paths = allowed_paths
+        self._worker_replacement.remember_running_threads()
 
         if _virtual_filesystem_is_active():
             # A virtualizer already owns interception; installing patches here would
@@ -235,6 +241,9 @@ class FilesystemPatchingBlocker(FilesystemBlockerPort):
         Small tests must be pure - no I/O of any kind. If a test needs filesystem
         access, it should use @pytest.mark.medium or mock with pyfakefs/io.StringIO.
 
+        A pool that predates the test is also allowed to replace its workers,
+        which writes to the pipes of the new process.
+
         Args:
             path: The target path (resolved to absolute).
             operation: The type of filesystem operation.
@@ -243,6 +252,9 @@ class FilesystemPatchingBlocker(FilesystemBlockerPort):
             True if the access is allowed, False if it should be blocked.
 
         """
+        if self._worker_replacement.is_happening_here():
+            # A violation here would kill the pool's management thread instead of failing the test.
+            return True
         if _virtual_filesystem_is_active():
             # No real I/O can occur once a virtualizer (e.g. pyfakefs) is active,
             # even if it started mid-test (e.g. `with Patcher():`) after this

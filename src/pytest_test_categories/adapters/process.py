@@ -59,12 +59,16 @@ from typing import (
     Any,
 )
 
-from pydantic import Field
+from pydantic import (
+    Field,
+    PrivateAttr,
+)
 
 from pytest_test_categories.adapters.patching import (
     mark_wrapper,
     patchable_original,
 )
+from pytest_test_categories.adapters.worker_replacement import StdlibWorkerReplacement
 from pytest_test_categories.exceptions import SubprocessViolationError
 from pytest_test_categories.ports.network import (
     BlockerState,
@@ -170,6 +174,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
     current_test_size: TestSize | None = Field(default=None, description='Test size')
     current_enforcement_mode: EnforcementMode | None = Field(default=None, description='Enforcement mode')
     current_test_nodeid: str = Field(default='', description='Test node ID')
+    _worker_replacement: StdlibWorkerReplacement = PrivateAttr(default_factory=StdlibWorkerReplacement)
 
     def model_post_init(self, context: object, /) -> None:  # noqa: ARG002
         """Initialize post-Pydantic setup, storing references to original functions."""
@@ -198,6 +203,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
         """
         self.current_test_size = test_size
         self.current_enforcement_mode = enforcement_mode
+        self._worker_replacement.remember_running_threads()
 
         # Store originals
         object.__setattr__(self, '_original_popen', subprocess.Popen)
@@ -645,7 +651,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
 
         def patched_start(process: BaseProcess) -> None:
             """Check permissions then delegate to actual start."""
-            if blocker._guards_this_process():  # noqa: SLF001
+            if blocker._guards_this_process() and not blocker._worker_replacement.is_happening_here():  # noqa: SLF001
                 blocker._check_process_start(process)  # noqa: SLF001
             original_start(process)
 
