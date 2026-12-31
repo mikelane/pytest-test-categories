@@ -21,7 +21,12 @@ from pytest_bdd import (
 )
 
 if TYPE_CHECKING:
-    from _pytest.pytester import Pytester
+    from collections.abc import Callable
+
+    from _pytest.pytester import (
+        Pytester,
+        RunResult,
+    )
 
     from tests.bdd.step_defs.conftest import EnforcementContext
 
@@ -271,11 +276,7 @@ import os
 @pytest.mark.small
 def it_small_test_os_execv():
     # This call should be intercepted and blocked by the plugin
-    try:
-        os.execv('/bin/echo', ['echo', 'test'])
-    except Exception:
-        pass
-    assert True
+    os.execv('/bin/echo', ['echo', 'test'])
 """
 
 
@@ -928,6 +929,21 @@ def it_test_filesystem_violation(tmp_path):
 @when('the test suite runs')
 def run_test_suite(context: EnforcementContext, pytester: Pytester) -> None:
     """Execute the test suite with configured enforcement."""
+    _run_configured_suite(context, pytester, pytester.runpytest)
+
+
+@when('the test suite runs in a separate process')
+def run_test_suite_in_subprocess(context: EnforcementContext, pytester: Pytester) -> None:
+    """Execute a suite that would replace this process if enforcement failed."""
+    _run_configured_suite(context, pytester, pytester.runpytest_subprocess)
+
+
+def _run_configured_suite(
+    context: EnforcementContext,
+    pytester: Pytester,
+    run_pytest: Callable[..., RunResult],
+) -> None:
+    """Write the test files and ini, run pytest, and capture the results."""
     # Create test files
     for filename, content in context.test_files.items():
         pytester.makepyfile(**{filename.replace('.py', ''): content})
@@ -955,7 +971,7 @@ def run_test_suite(context: EnforcementContext, pytester: Pytester) -> None:
     pytester.makeini(ini_content)
 
     # Run pytest
-    result = pytester.runpytest(*args)
+    result = run_pytest(*args)
 
     # Capture results
     context.return_code = result.ret

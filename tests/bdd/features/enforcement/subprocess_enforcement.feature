@@ -71,7 +71,7 @@ Feature: Subprocess Spawn Enforcement
   Scenario: Small test using os.execv() in strict mode fails
     Given enforcement mode is set to "strict"
     And a test file with a small test that calls os execv function
-    When the test suite runs
+    When the test suite runs in a separate process
     Then the test fails with a process violation error
     And the error message contains "Subprocess Spawn Violation"
 
