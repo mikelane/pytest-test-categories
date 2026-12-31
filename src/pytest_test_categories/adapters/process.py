@@ -48,6 +48,7 @@ See Also:
 
 from __future__ import annotations
 
+import inspect
 import os
 import subprocess
 import threading
@@ -85,25 +86,42 @@ _EXEC_FUNCTIONS = ('execl', 'execle', 'execlp', 'execlpe', 'execv', 'execve', 'e
 _SPAWN_FUNCTIONS = ('spawnl', 'spawnle', 'spawnlp', 'spawnlpe', 'spawnv', 'spawnve', 'spawnvp', 'spawnvpe')
 
 
-def _describe_os_call(name: str, operands: tuple[Any, ...]) -> tuple[str, tuple[str, ...]]:
+_OS_SIGNATURES = {
+    name: inspect.signature(getattr(os, name)) for name in (*_EXEC_FUNCTIONS, *_SPAWN_FUNCTIONS) if hasattr(os, name)
+}
+
+
+def _describe_os_call(
+    name: str,
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> tuple[str, tuple[str, ...]] | None:
     """Extract the executable and its arguments from an os.exec* or os.spawn* call.
 
-    The spawn functions take a mode before the executable. The l variants take the
-    arguments one by one (the e variants add a trailing environment), while the v
-    variants take them as a single sequence. The first argument is the program's
-    own name, so it is not reported.
+    Returns None for a call the function would reject with a TypeError, which is
+    left for it to report. A call without any operands is still described, by the
+    function's name. The first argument is the program's own name, so it is not
+    reported.
     """
-    if name.startswith('spawn'):
-        operands = operands[1:]
-    if not operands:
+    if not (args or kwargs):
         return name, ()
-    file, *rest = operands
+    try:
+        operands = _OS_SIGNATURES[name].bind(*args, **kwargs).arguments
+    except TypeError:
+        return None
+    file = operands.get('path', operands.get('file'))
+    argv = operands.get('argv', operands.get('args', ()))
     variant = name.removeprefix('exec').removeprefix('spawn')
-    if variant.startswith('v'):
-        argv = rest[0] if rest and isinstance(rest[0], (list, tuple)) else ()
-    else:
-        argv = rest[:-1] if variant.endswith('e') else rest
-    return os.fsdecode(file), tuple(os.fsdecode(arg) for arg in argv[1:])
+    if variant.startswith('l') and variant.endswith('e'):
+        argv = argv[:-1]
+    if not isinstance(argv, list | tuple) or not all(isinstance(arg, str | bytes | os.PathLike) for arg in argv):
+        return None
+    arguments = tuple(os.fsdecode(arg) for arg in argv[1:])
+    if isinstance(file, str | bytes | os.PathLike):
+        return os.fsdecode(file), arguments
+    if name == 'execve' and isinstance(file, int):
+        return str(file), arguments
+    return None
 
 
 class SubprocessPatchingBlocker(ProcessBlockerPort):
@@ -584,11 +602,11 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
             if blocker._must_pass_through():  # noqa: SLF001
                 return original(*args, **kwargs)
 
-            command, cmd_args = _describe_os_call(name, (*args, *kwargs.values()))
+            description = _describe_os_call(name, args, kwargs)
 
-            if not blocker._do_check_spawn_allowed(command, cmd_args):  # noqa: SLF001
+            if description is not None and not blocker._do_check_spawn_allowed(*description):  # noqa: SLF001
                 blocker._do_on_violation(  # noqa: SLF001
-                    command, cmd_args, blocker.current_test_nodeid, f'os.{name}'
+                    *description, blocker.current_test_nodeid, f'os.{name}'
                 )
 
             with blocker._delegating():  # noqa: SLF001

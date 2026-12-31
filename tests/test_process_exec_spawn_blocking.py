@@ -445,3 +445,67 @@ class DescribeSpawnInterception:
         getattr(blocker, restore)()
 
         assert _current_functions(SPAWN_FAMILY) == originals
+
+
+MALFORMED_CALLS = [
+    ('execv', ('/bin/tool',), {}),
+    ('execv', (None, ['tool']), {}),
+    ('execv', ('/bin/tool', 'tool'), {}),
+    ('execv', ('/bin/tool', ['tool', 1]), {}),
+    ('execv', ('/bin/tool', ['tool'], 'extra'), {}),
+    ('execve', ('/bin/tool', ['tool']), {}),
+    ('spawnv', (0, '/bin/tool'), {}),
+    ('spawnv', (0, 1.5, ['tool']), {}),
+    ('spawnl', (), {'mode': 0}),
+    ('execlp', (), {'unknown': 1}),
+]
+
+
+@pytest.mark.medium
+class DescribeMalformedAndUnusualCalls:
+    @pytest.mark.parametrize(('name', 'call_args', 'keywords'), MALFORMED_CALLS)
+    def it_leaves_a_malformed_call_to_the_original_function(  # noqa: PLR0913
+        self,
+        mocker: MockerFixture,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        violations: MockType,
+        name: str,
+        call_args: tuple[object, ...],
+        keywords: dict[str, object],
+    ) -> None:
+        original = mocker.patch.object(os, name, side_effect=TypeError)
+        make_blocker(EnforcementMode.STRICT)
+
+        with pytest.raises(TypeError):
+            getattr(os, name)(*call_args, **keywords)
+
+        original.assert_called_once_with(*call_args, **keywords)
+        violations.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ('name', 'call_args', 'keywords', 'command', 'arguments'),
+        [
+            ('spawnv', (), {'args': ['tool', '-x'], 'file': '/bin/tool', 'mode': 0}, '/bin/tool', ('-x',)),
+            ('spawnve', (0,), {'env': {}, 'args': ['tool'], 'file': '/bin/tool'}, '/bin/tool', ()),
+            ('execve', (), {'argv': ['tool', '-x'], 'env': {}, 'path': '/bin/tool'}, '/bin/tool', ('-x',)),
+            ('execvp', (), {'args': ['tool', b'-x'], 'file': b'tool'}, 'tool', ('-x',)),
+            ('execve', (987654, ['tool'], {}), {}, '987654', ()),
+        ],
+    )
+    def it_describes_any_valid_call(  # noqa: PLR0913
+        self,
+        mocker: MockerFixture,
+        make_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        name: str,
+        call_args: tuple[object, ...],
+        keywords: dict[str, object],
+        command: str,
+        arguments: tuple[str, ...],
+    ) -> None:
+        mocker.patch.object(os, name)
+        make_blocker(EnforcementMode.STRICT)
+
+        with pytest.raises(SubprocessViolationError) as exc_info:
+            getattr(os, name)(*call_args, **keywords)
+
+        assert (exc_info.value.command, exc_info.value.command_args) == (command, arguments)
