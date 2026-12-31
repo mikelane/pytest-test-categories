@@ -49,6 +49,7 @@ See Also:
 from __future__ import annotations
 
 import inspect
+import operator
 import os
 import subprocess
 import threading
@@ -127,9 +128,15 @@ def _describe_os_call(
     arguments = tuple(os.fsdecode(arg) for arg in argv[1:])
     if isinstance(file, str | bytes | os.PathLike):
         return os.fsdecode(file), arguments
-    if name in _DESCRIPTOR_FUNCTIONS and isinstance(file, int):
-        return str(file), arguments
-    return None
+    descriptor = _descriptor_number(file) if name in _DESCRIPTOR_FUNCTIONS else None
+    return None if descriptor is None else (str(descriptor), arguments)
+
+
+def _descriptor_number(file: object) -> int | None:
+    try:
+        return operator.index(file)  # type: ignore[arg-type]
+    except TypeError:
+        return None
 
 
 # Captured at import, before any test can have mocked them

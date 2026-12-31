@@ -598,7 +598,53 @@ class DescribeOsFunctionsForLargerTests:
 
 
 @pytest.mark.medium
+class IndexableDescriptor:
+    """A descriptor that is not an int, which the real functions also accept."""
+
+    def __index__(self) -> int:
+        """Return the descriptor number."""
+        return 987654
+
+
 class DescribeFileDescriptorCalls:
+    @pytest.mark.parametrize(
+        ('name', 'call_args'),
+        [
+            ('execve', (IndexableDescriptor(), ['tool', '-x'], {})),
+            ('execle', (IndexableDescriptor(), 'tool', '-x', {})),
+            ('spawnve', (0, IndexableDescriptor(), ['tool', '-x'], {})),
+            ('spawnle', (0, IndexableDescriptor(), 'tool', '-x', {})),
+        ],
+    )
+    def it_reports_the_number_of_a_descriptor_given_as_an_index(
+        self,
+        mocker: MockerFixture,
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+        name: str,
+        call_args: tuple[object, ...],
+    ) -> None:
+        _register_as_real(mocker, {name: mocker.patch.object(os, name, create=True)})
+        activate_blocker(EnforcementMode.STRICT)
+
+        with pytest.raises(SubprocessViolationError) as exc_info:
+            getattr(os, name)(*call_args)
+
+        assert (exc_info.value.command, exc_info.value.command_args) == ('987654', ('-x',))
+
+    def it_leaves_an_index_to_a_function_that_cannot_run_descriptors(
+        self,
+        mocker: MockerFixture,
+        activate_blocker: Callable[[EnforcementMode], SubprocessPatchingBlocker],
+    ) -> None:
+        execv = mocker.patch.object(os, 'execv', create=True)
+        _register_as_real(mocker, {'execv': execv})
+        activate_blocker(EnforcementMode.STRICT)
+        descriptor = IndexableDescriptor()
+
+        getattr(os, 'execv')(descriptor, ['tool'])  # noqa: B009
+
+        execv.assert_called_once_with(descriptor, ['tool'])
+
     @pytest.mark.parametrize(
         ('name', 'call_args'),
         [
