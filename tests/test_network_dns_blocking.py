@@ -1,0 +1,294 @@
+"""Test that SocketPatchingNetworkBlocker treats DNS lookups as network access.
+
+No test here reaches a real resolver: every one replaces the socket lookup
+functions with stubs before a blocker wraps them.
+"""
+
+from __future__ import annotations
+
+import socket
+from contextlib import contextmanager
+from typing import TYPE_CHECKING
+
+import pytest
+
+from pytest_test_categories.adapters.network import SocketPatchingNetworkBlocker
+from pytest_test_categories.exceptions import NetworkAccessViolationError
+from pytest_test_categories.ports.network import EnforcementMode
+from pytest_test_categories.types import TestSize
+
+if TYPE_CHECKING:
+    from collections.abc import (
+        Callable,
+        Iterator,
+    )
+    from contextlib import AbstractContextManager
+
+    from pytest_mock import (
+        MockerFixture,
+        MockType,
+    )
+
+LOOKUPS = ('gethostbyname', 'gethostbyname_ex', 'getaddrinfo', 'gethostbyaddr', 'getnameinfo')
+
+
+def _current_lookups() -> list[object]:
+    return [getattr(socket, name) for name in LOOKUPS]
+
+
+@pytest.fixture
+def resolver(mocker: MockerFixture) -> dict[str, MockType]:
+    return {name: mocker.stub(name=name) for name in LOOKUPS}
+
+
+@pytest.fixture
+def violations(mocker: MockerFixture) -> MockType:
+    return mocker.stub(name='violations')
+
+
+@pytest.fixture
+def blocking(
+    monkeypatch: pytest.MonkeyPatch,
+    resolver: dict[str, MockType],
+    violations: MockType,
+) -> Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]]:
+    @contextmanager
+    def activated(mode: EnforcementMode, size: TestSize = TestSize.SMALL) -> Iterator[SocketPatchingNetworkBlocker]:
+        with monkeypatch.context() as patch:
+            for name, stub in resolver.items():
+                patch.setattr(socket, name, stub)
+            blocker = SocketPatchingNetworkBlocker()
+            blocker.violation_callback = violations
+            blocker.current_test_nodeid = 'test_x.py::it_x'
+            blocker.activate(size, mode)
+            try:
+                yield blocker
+            finally:
+                blocker.reset()
+
+    return activated
+
+
+@pytest.mark.small
+class DescribeDnsLookupBlocking:
+    @pytest.mark.parametrize(
+        ('name', 'call_args', 'host', 'port'),
+        [
+            ('gethostbyname', ('example.com',), 'example.com', 0),
+            ('gethostbyname', (b'localhost',), 'localhost', 0),
+            ('gethostbyname_ex', ('example.com',), 'example.com', 0),
+            ('gethostbyname_ex', ('93.184.216.34',), '93.184.216.34', 0),
+            ('getaddrinfo', ('example.com', 80), 'example.com', 80),
+            ('getaddrinfo', ('example.com', 'http'), 'example.com', 0),
+            ('gethostbyaddr', ('93.184.216.34',), '93.184.216.34', 0),
+            ('getnameinfo', (('93.184.216.34', 80), 0), '93.184.216.34', 80),
+        ],
+    )
+    def it_fails_a_lookup_without_calling_the_resolver(  # noqa: PLR0913
+        self,
+        blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+        resolver: dict[str, MockType],
+        name: str,
+        call_args: tuple[object, ...],
+        host: str,
+        port: int,
+    ) -> None:
+        with blocking(EnforcementMode.STRICT), pytest.raises(NetworkAccessViolationError) as exc_info:
+            getattr(socket, name)(*call_args)
+
+        assert (exc_info.value.host, exc_info.value.port) == (host, port)
+        resolver[name].assert_not_called()
+
+    @pytest.mark.parametrize(
+        ('name', 'call_args'),
+        [
+            ('gethostbyname', ('93.184.216.34',)),
+            ('gethostbyname', ('',)),
+            ('gethostbyname', ('<broadcast>',)),
+            ('getaddrinfo', ('93.184.216.34', 80)),
+            ('getaddrinfo', ('::1', 80)),
+            ('getaddrinfo', ('fe80::1%lo0', 80)),
+            ('getaddrinfo', (None, 80)),
+            ('getaddrinfo', ('example.com', 80, 0, 0, 0, socket.AI_NUMERICHOST)),
+            ('getnameinfo', (('93.184.216.34', 80), socket.NI_NUMERICHOST)),
+        ],
+    )
+    def it_allows_calls_that_need_no_resolver(
+        self,
+        blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+        resolver: dict[str, MockType],
+        violations: MockType,
+        name: str,
+        call_args: tuple[object, ...],
+    ) -> None:
+        with blocking(EnforcementMode.STRICT):
+            getattr(socket, name)(*call_args)
+
+        resolver[name].assert_called_once_with(*call_args)
+        violations.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ('name', 'call_args'),
+        [
+            ('gethostbyname', (None,)),
+            ('getnameinfo', ('not-a-sockaddr', 0)),
+        ],
+    )
+    def it_leaves_invalid_arguments_to_the_resolver_to_reject(
+        self,
+        blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+        resolver: dict[str, MockType],
+        name: str,
+        call_args: tuple[object, ...],
+    ) -> None:
+        with blocking(EnforcementMode.STRICT):
+            getattr(socket, name)(*call_args)
+
+        resolver[name].assert_called_once_with(*call_args)
+
+    def it_records_one_violation_and_returns_the_result_in_warn_mode(
+        self,
+        blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+        resolver: dict[str, MockType],
+        violations: MockType,
+    ) -> None:
+        resolver['gethostbyname'].return_value = '192.0.2.1'
+
+        with blocking(EnforcementMode.WARN):
+            result = socket.gethostbyname('example.com')
+
+        assert result == '192.0.2.1'
+        violations.assert_called_once_with(
+            'network',
+            'test_x.py::it_x',
+            'Attempted DNS lookup of example.com via socket.gethostbyname',
+            failed=False,
+        )
+
+    def it_records_one_violation_for_a_fully_qualified_name_lookup(
+        self,
+        blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+        resolver: dict[str, MockType],
+        violations: MockType,
+    ) -> None:
+        resolver['gethostbyaddr'].return_value = ('host.example.com', [], ['192.0.2.1'])
+
+        with blocking(EnforcementMode.WARN):
+            socket.getfqdn('example.com')
+
+        violations.assert_called_once()
+
+    @pytest.mark.parametrize(
+        ('mode', 'size'),
+        [
+            (EnforcementMode.OFF, TestSize.SMALL),
+            (EnforcementMode.STRICT, TestSize.MEDIUM),
+            (EnforcementMode.STRICT, TestSize.LARGE),
+        ],
+    )
+    def it_does_not_interfere(
+        self,
+        blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+        violations: MockType,
+        mode: EnforcementMode,
+        size: TestSize,
+    ) -> None:
+        with blocking(mode, size):
+            socket.gethostbyname('example.com')
+
+        violations.assert_not_called()
+
+    def it_passes_through_a_wrapper_kept_after_deactivation(
+        self,
+        blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+        violations: MockType,
+    ) -> None:
+        with blocking(EnforcementMode.STRICT) as blocker:
+            kept = socket.gethostbyname
+            blocker.deactivate()
+            kept('example.com')
+
+        violations.assert_not_called()
+
+    def it_leaves_the_local_host_name_alone(
+        self,
+        blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+    ) -> None:
+        original = socket.gethostname
+
+        with blocking(EnforcementMode.STRICT):
+            patched = socket.gethostname
+
+        assert patched is original
+
+    @pytest.mark.parametrize('restore', ['deactivate', 'reset'])
+    def it_restores_the_lookup_functions(
+        self,
+        blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
+        restore: str,
+    ) -> None:
+        with blocking(EnforcementMode.STRICT) as blocker:
+            blocker.reset()
+            originals = _current_lookups()
+            blocker.activate(TestSize.SMALL, EnforcementMode.STRICT)
+
+            getattr(blocker, restore)()
+
+            assert _current_lookups() == originals
+
+
+STUB_RESOLVER_CONFTEST = """
+import socket
+
+
+def stub_lookup(*args, **kwargs):
+    return 'stubbed'
+
+
+socket.gethostbyname = stub_lookup
+"""
+
+LOOKUP_TEST_FILE = """
+import socket
+
+import pytest
+from conftest import stub_lookup
+
+
+@pytest.mark.small
+def it_looks_up_a_name():
+    socket.gethostbyname('example.com')
+
+
+@pytest.mark.medium
+def it_resolves_names_after_the_small_test():
+    assert socket.gethostbyname is not None
+    assert socket.gethostbyname('example.com') == 'stubbed'
+
+
+@pytest.mark.small
+def it_can_mock_the_lookup(mocker):
+    mocker.patch('socket.gethostbyname', return_value='mocked')
+    assert socket.gethostbyname('example.com') == 'mocked'
+
+
+@pytest.mark.large
+def it_finds_the_original_restored():
+    assert socket.gethostbyname('example.com') == 'stubbed'
+"""
+
+
+@pytest.mark.medium
+class DescribeDnsLookupBlockingEndToEnd:
+    def it_fails_only_the_small_test_that_looks_up_a_name(self, pytester: pytest.Pytester) -> None:
+        pytester.makeconftest(STUB_RESOLVER_CONFTEST)
+        pytester.makepyfile(test_lookups=LOOKUP_TEST_FILE)
+        pytester.makeini('[pytest]\npython_functions = it_*\n')
+
+        result = pytester.runpytest_subprocess(
+            '--test-categories-enforcement=strict',
+            '--test-categories-distribution-enforcement=off',
+        )
+
+        result.assert_outcomes(passed=3, failed=1)
+        result.stdout.fnmatch_lines(['*NetworkAccessViolationError*', '*example.com*'])

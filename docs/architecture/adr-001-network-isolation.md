@@ -131,6 +131,7 @@ class NetworkBlockerPort(ABC):
 Implements `NetworkBlockerPort` by:
 - Storing reference to original `socket.socket`
 - Replacing with `GuardedSocket` that intercepts `connect()` calls
+- Wrapping the `socket` module's lookup functions (`gethostbyname`, `gethostbyname_ex`, `getaddrinfo`, `gethostbyaddr`, `getnameinfo`) so that small tests cannot consult a resolver
 - Delegating violation handling based on enforcement mode
 - Restoring original socket on deactivation
 
@@ -262,7 +263,7 @@ Documentation: https://pytest-test-categories.readthedocs.io/resource-isolation/
 | Conflicts with pytest-socket | Document interaction, test compatibility |
 | Thread safety issues | Use thread-local state for blocking context |
 | Async socket operations | Test with asyncio, aiohttp to ensure coverage |
-| DNS resolution bypass | Block at socket level (before DNS resolution) |
+| DNS resolution bypass | Wrap the lookup functions too, since `connect()` interception never sees a lookup |
 
 ## Alternatives Considered
 

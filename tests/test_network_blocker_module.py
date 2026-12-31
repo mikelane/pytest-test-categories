@@ -13,6 +13,8 @@ This follows the same pattern as the timer module (TestTimer/FakeTimer/WallTimer
 
 from __future__ import annotations
 
+import socket
+
 import pytest
 from icontract import ViolationError
 
@@ -379,6 +381,36 @@ class DescribeSocketPatchingNetworkBlocker:
         blocker.reset()
 
         assert socket.socket is original_socket
+
+
+@pytest.mark.small
+class DescribeSocketPatchingNetworkBlockerConnectEx:
+    def it_blocks_connect_ex_for_small_tests(self) -> None:
+        blocker = SocketPatchingNetworkBlocker()
+        blocker.activate(TestSize.SMALL, EnforcementMode.STRICT)
+        client = socket.socket()
+
+        with pytest.raises(NetworkAccessViolationError):
+            client.connect_ex(('127.0.0.1', 9))
+
+        client.close()
+        blocker.reset()
+
+
+@pytest.mark.medium
+class DescribeSocketPatchingNetworkBlockerAllowedConnectEx:
+    def it_connects_when_the_test_size_allows_it(self) -> None:
+        listener = socket.create_server(('127.0.0.1', 0))
+        blocker = SocketPatchingNetworkBlocker()
+        blocker.activate(TestSize.LARGE, EnforcementMode.STRICT)
+        client = socket.socket()
+
+        result = client.connect_ex(listener.getsockname())
+
+        client.close()
+        blocker.reset()
+        listener.close()
+        assert result == 0
 
 
 @pytest.mark.small
