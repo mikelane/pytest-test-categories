@@ -3,16 +3,25 @@
 from __future__ import annotations
 
 import functools
-from typing import NamedTuple
+import types
+from typing import (
+    TYPE_CHECKING,
+    NamedTuple,
+)
 
 import pytest
 
 from pytest_test_categories.adapters.patching import (
+    Patches,
     mark_wrapper,
     patchable_original,
+    restore_leftovers,
     unwrap_leftover,
 )
 from pytest_test_categories.ports.network import BlockerState
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 class Owner(NamedTuple):
@@ -81,3 +90,75 @@ class DescribePatchableOriginal:
         wrapper = mark_wrapper(lambda: None, original, INACTIVE)
 
         assert patchable_original(wrapper, real=original) is original
+
+
+def make_wrapper(wrapped: object) -> Callable[[], object]:
+    return lambda: wrapped
+
+
+def make_holder() -> types.SimpleNamespace:
+    return types.SimpleNamespace(guarded=original)
+
+
+@pytest.mark.small
+class DescribePatches:
+    def it_puts_the_original_back_where_its_wrapper_is_still_installed(self) -> None:
+        holder = make_holder()
+        patches = Patches(ACTIVE)
+        patches.install(holder, 'guarded', make_wrapper)
+
+        patches.restore()
+
+        assert holder.guarded is original
+
+    def it_leaves_a_replacement_made_after_installing(self) -> None:
+        holder = make_holder()
+        patches = Patches(ACTIVE)
+        patches.install(holder, 'guarded', make_wrapper)
+        holder.guarded = replacement
+
+        patches.restore()
+
+        assert holder.guarded is replacement
+
+    def it_does_not_nest_over_a_leftover_wrapper(self) -> None:
+        holder = make_holder()
+        holder.guarded = mark_wrapper(lambda: None, original, INACTIVE)
+        patches = Patches(ACTIVE)
+
+        patches.install(holder, 'guarded', make_wrapper)
+
+        assert holder.guarded() is original
+
+
+@pytest.mark.small
+class DescribeRestoreLeftovers:
+    def it_replaces_a_wrapper_put_back_after_its_owner_deactivated(self) -> None:
+        holder = make_holder()
+        patches = Patches(INACTIVE)
+        patches.install(holder, 'guarded', make_wrapper)
+        leftover = holder.guarded
+        patches.restore()
+        holder.guarded = leftover
+
+        restore_leftovers()
+
+        assert holder.guarded is original
+
+    def it_leaves_the_wrapper_of_an_active_owner(self) -> None:
+        holder = make_holder()
+        Patches(ACTIVE).install(holder, 'guarded', make_wrapper)
+        wrapper = holder.guarded
+
+        restore_leftovers()
+
+        assert holder.guarded is wrapper
+
+    def it_leaves_an_attribute_that_has_been_removed(self) -> None:
+        holder = make_holder()
+        Patches(INACTIVE).install(holder, 'guarded', make_wrapper)
+        del holder.guarded
+
+        restore_leftovers()
+
+        assert not hasattr(holder, 'guarded')

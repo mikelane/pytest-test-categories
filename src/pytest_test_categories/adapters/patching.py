@@ -99,6 +99,8 @@ def restore_leftovers() -> None:
     """
     for holder, name in list(_PATCHED.values()):
         current = vars(holder).get(name)
+        if current is None:
+            continue
         original = unwrap_leftover(current)
         if original is not current:
             setattr(holder, name, original)

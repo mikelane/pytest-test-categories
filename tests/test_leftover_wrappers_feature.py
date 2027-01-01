@@ -122,3 +122,127 @@ class DescribeRestoringAfterATestsOwnPatch:
         )
 
         result.assert_outcomes(passed=2)
+
+
+SCOPED_CONFTEST = """
+import pathlib
+import shutil
+
+REAL_MKDIR = pathlib.Path.mkdir
+REAL_RMTREE = shutil.rmtree
+
+
+def mock_mkdir(*args, **kwargs):
+    return None
+
+
+def pytest_sessionfinish(session):
+    print('SESSION_END_MKDIR_IS_MOCK', pathlib.Path.mkdir is mock_mkdir)
+    print('SESSION_END_MKDIR_IS_REAL', pathlib.Path.mkdir is REAL_MKDIR)
+"""
+
+
+@pytest.mark.medium
+class DescribeScopedPatches:
+    @pytest.mark.parametrize('last_marker', ['', '@pytest.mark.large'], ids=['unsized', 'large'])
+    def it_restores_after_a_module_patch_ends_in_an_unrestricted_test(
+        self, pytester: pytest.Pytester, last_marker: str
+    ) -> None:
+        pytester.makeconftest(SCOPED_CONFTEST)
+        pytester.makepyfile(
+            test_a=f"""
+            import pytest
+            import shutil
+
+            @pytest.mark.small
+            def test_patches(module_mocker):
+                module_mocker.patch.object(shutil, 'rmtree')
+
+            {last_marker}
+            def test_ends_the_module():
+                pass
+            """,
+            test_b="""
+            import shutil
+            from conftest import REAL_RMTREE
+
+            def test_finds_the_real_function():
+                assert shutil.rmtree is REAL_RMTREE
+            """,
+        )
+
+        result = pytester.runpytest_subprocess('--test-categories-enforcement=strict', '-p', 'no:randomly')
+
+        result.assert_outcomes(passed=3)
+
+    def it_keeps_a_session_mock_until_the_session_ends(self, pytester: pytest.Pytester) -> None:
+        pytester.makeconftest(SCOPED_CONFTEST)
+        pytester.makepyfile(
+            test_mock="""
+            import pathlib
+            import pytest
+            from conftest import mock_mkdir
+
+            @pytest.mark.small
+            def test_patches(session_mocker):
+                session_mocker.patch.object(pathlib.Path, 'mkdir', mock_mkdir)
+
+            def test_still_sees_the_mock():
+                assert pathlib.Path.mkdir is mock_mkdir
+
+            @pytest.mark.small
+            def test_small_still_sees_a_mock_underneath():
+                pathlib.Path('never-created').mkdir
+
+            def test_still_sees_the_mock_after_a_small_test():
+                assert pathlib.Path.mkdir is mock_mkdir
+            """
+        )
+
+        result = pytester.runpytest_subprocess('--test-categories-enforcement=strict', '-p', 'no:randomly', '-s')
+
+        result.assert_outcomes(passed=4)
+        result.stdout.fnmatch_lines(['*SESSION_END_MKDIR_IS_MOCK False*', '*SESSION_END_MKDIR_IS_REAL True*'])
+
+    def it_keeps_a_users_mock_made_during_a_small_test(self, pytester: pytest.Pytester) -> None:
+        pytester.makeconftest(SCOPED_CONFTEST)
+        pytester.makepyfile(
+            test_mock="""
+            import pathlib
+            import pytest
+            from conftest import mock_mkdir
+
+            @pytest.fixture(scope='session')
+            def leftover_patch():
+                with pytest.MonkeyPatch.context() as patch:
+                    yield patch
+
+            @pytest.mark.small
+            def test_patches(leftover_patch):
+                leftover_patch.setattr(pathlib.Path, 'mkdir', mock_mkdir)
+
+            def test_still_sees_the_mock():
+                assert pathlib.Path.mkdir is mock_mkdir
+            """
+        )
+
+        result = pytester.runpytest_subprocess('--test-categories-enforcement=strict', '-p', 'no:randomly')
+
+        result.assert_outcomes(passed=2)
+
+    def it_lets_pytest_write_its_cache_after_a_small_test_patched_mkdir(self, pytester: pytest.Pytester) -> None:
+        pytester.makepyfile(
+            test_mock="""
+            import pathlib
+            import pytest
+
+            @pytest.mark.small
+            def test_patches(monkeypatch):
+                monkeypatch.setattr(pathlib.Path, 'mkdir', lambda *args, **kwargs: None)
+            """
+        )
+
+        result = pytester.runpytest_subprocess('--test-categories-enforcement=strict')
+
+        assert result.ret == 0
+        result.stderr.no_fnmatch_line('*FilesystemAccessViolationError*')
