@@ -119,8 +119,22 @@ class Patches:
         """
         installed, self._installed = self._installed, []
         for holder, name, wrapper, original in reversed(installed):
-            if vars(holder).get(name) is wrapper:
+            if _own_attribute(holder, name) is wrapper:
                 setattr(holder, name, original)
+
+
+def _own_attribute(holder: object, name: str) -> Any:  # noqa: ANN401
+    """Return what the holder itself has under name, or None if it has nothing.
+
+    An attribute a class only inherits is not its own. A holder without a __dict__,
+    such as a stand-in module that defines __slots__, is asked for the attribute.
+
+    """
+    try:
+        namespace = vars(holder)
+    except TypeError:
+        return getattr(holder, name, None)
+    return namespace.get(name)
 
 
 def restore_leftovers() -> None:
@@ -134,7 +148,7 @@ def restore_leftovers() -> None:
         if holder is None:
             del _PATCHED[key]
             continue
-        current = vars(holder).get(name)
+        current = _own_attribute(holder, name)
         if current is None:
             continue
         original = unwrap_leftover(current)

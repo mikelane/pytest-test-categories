@@ -44,6 +44,18 @@ class AnswersEverything:
         pass
 
 
+class SlotsHolder:
+    __slots__ = ('guarded',)
+
+    def __init__(self) -> None:
+        """Hold the function a test patches."""
+        self.guarded = original
+
+
+class WeakSlotsHolder(SlotsHolder):
+    __slots__ = ('__weakref__',)
+
+
 def original() -> None:
     pass
 
@@ -161,6 +173,27 @@ class DescribePatches:
 
 @pytest.mark.small
 class DescribeRestoreLeftovers:
+    def it_restores_a_holder_without_a_dict(self) -> None:
+        holder = SlotsHolder()
+        patches = Patches(INACTIVE)
+        patches.install(holder, 'guarded', make_wrapper)
+
+        patches.restore()
+
+        assert holder.guarded is original
+
+    def it_repairs_a_recorded_holder_without_a_dict(self) -> None:
+        holder = WeakSlotsHolder()
+        patches = Patches(INACTIVE)
+        patches.install(holder, 'guarded', make_wrapper)
+        leftover = holder.guarded
+        patches.restore()
+        holder.guarded = leftover
+
+        restore_leftovers()
+
+        assert holder.guarded is original
+
     def it_allows_a_holder_that_cannot_be_weakly_referenced(self) -> None:
         holder = types.SimpleNamespace(guarded=original)
         patches = Patches(INACTIVE)
