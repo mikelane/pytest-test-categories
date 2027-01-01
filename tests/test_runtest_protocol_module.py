@@ -7,7 +7,11 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pytest_test_categories import plugin
-from pytest_test_categories.types import TimerState
+from pytest_test_categories.timers import FakeTimer
+from pytest_test_categories.types import (
+    PluginState,
+    TimerState,
+)
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -19,18 +23,14 @@ class DescribeRuntestProtocol:
         item = mocker.Mock(nodeid='test_case.py::test_case')
         timer = mocker.Mock(state=TimerState.RUNNING)
         timer.stop.side_effect = RuntimeError('broken timer')
-        adapter = mocker.patch.object(plugin, 'PytestConfigAdapter')
-        state = adapter.return_value.get_plugin_state.return_value
-        state.test_size_report = None
-        state.timers = {item.nodeid: timer}
-        mocker.patch.object(plugin, '_ensure_discovery_service')
+        state = PluginState(timer_factory=FakeTimer)
+        state.timers[item.nodeid] = timer
+        item.config._test_categories_state = state
         restore = mocker.patch.object(plugin, 'restore_leftovers')
         hook = plugin.pytest_runtest_protocol(item, None)
         next(hook)
 
         with pytest.raises(RuntimeError, match='broken timer'):
             next(hook)
-        # The plugin running this test uses what was patched, so put it back now
-        mocker.stopall()
 
         restore.assert_called_once_with()
