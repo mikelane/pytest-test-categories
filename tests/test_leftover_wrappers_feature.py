@@ -505,3 +505,33 @@ class DescribeAnAutospeccedAsyncioSleep:
         result = pytester.runpytest_subprocess('--test-categories-enforcement=strict')
 
         result.assert_outcomes(passed=1)
+
+
+@pytest.mark.medium
+class DescribeADeletedOpen:
+    def it_leaves_the_other_file_functions_guarded(self, pytester: pytest.Pytester) -> None:
+        pytester.makepyfile(
+            test_case="""
+            import builtins
+            import pathlib
+            import pytest
+
+            @pytest.fixture(scope='module')
+            def patch():
+                with pytest.MonkeyPatch.context() as patch:
+                    yield patch
+
+            @pytest.mark.small
+            def test_deletes(patch):
+                patch.delattr(builtins, 'open')
+
+            @pytest.mark.small
+            def test_next():
+                pathlib.Path('/etc/hosts').read_text()
+            """
+        )
+
+        result = pytester.runpytest_subprocess('--test-categories-enforcement=strict', '-p', 'no:randomly')
+
+        result.assert_outcomes(passed=1, failed=1)
+        result.stdout.fnmatch_lines(['*FilesystemAccessViolationError*'])

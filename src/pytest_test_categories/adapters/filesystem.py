@@ -101,7 +101,8 @@ def _virtual_filesystem_is_active() -> bool:
     """
     if pathlib.Path.__module__ != _REAL_PATH_MODULE:
         return True
-    if builtins.open.__module__ != _REAL_OPEN_MODULE:
+    # A test may have deleted open, which leaves the other file functions to guard
+    if hasattr(builtins, 'open') and builtins.open.__module__ != _REAL_OPEN_MODULE:
         return True
     if not isinstance(os, ModuleType):
         # mypy sees `os` as statically typed to the real module and considers this
