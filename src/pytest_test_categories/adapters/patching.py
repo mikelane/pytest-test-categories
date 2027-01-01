@@ -6,7 +6,8 @@ that a wrapper left behind after deactivation is not mistaken for the original.
 A test's own patch can put a wrapper back after its owner has deactivated:
 monkeypatch and mocker save the wrapper as the original during the call phase and
 restore it during teardown. Every attribute replaced through Patches is
-remembered, so that restore_leftovers can repair it after teardown.
+remembered, so that restore_leftovers can repair it before a test body, since
+setup may have torn down a fixture of wider scope, and after teardown.
 
 Wrappers can still be reached once their owner has deactivated, during teardown
 or through a reference a test kept, and then call the real function silently.
@@ -17,6 +18,7 @@ owner active again during the next one and enforces that test's rules.
 
 from __future__ import annotations
 
+import contextlib
 import weakref
 from typing import (
     TYPE_CHECKING,
@@ -35,7 +37,8 @@ _WRAPPED_BY = '__test_categories_wrapped_by__'
 # Every attribute any blocker or monitor has replaced. The holder itself is referred
 # to, not its name, because pyfakefs rebinds the module globals a later lookup would
 # go through. The reference is weak so that a test's fake modules can be freed. A new
-# holder that reuses the id of a freed one replaces its entry.
+# holder that reuses the id of a freed one replaces its entry. A holder that cannot be
+# referred to weakly, which only a stand-in for a module can be, is not recorded.
 _PATCHED: dict[tuple[int, str], weakref.ref[Any]] = {}
 
 
@@ -103,7 +106,8 @@ class Patches:
         if wrapper is not original:
             mark_wrapper(wrapper, original, self._owner)
         setattr(holder, name, wrapper)
-        _PATCHED[id(holder), name] = weakref.ref(holder)
+        with contextlib.suppress(TypeError):
+            _PATCHED[id(holder), name] = weakref.ref(holder)
         self._installed.append((holder, name, wrapper, original))
 
     def restore(self) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import gc
+import types
 import weakref
 from typing import (
     TYPE_CHECKING,
@@ -160,6 +161,16 @@ class DescribePatches:
 
 @pytest.mark.small
 class DescribeRestoreLeftovers:
+    def it_allows_a_holder_that_cannot_be_weakly_referenced(self) -> None:
+        holder = types.SimpleNamespace(guarded=original)
+        patches = Patches(INACTIVE)
+        patches.install(holder, 'guarded', make_wrapper)
+
+        patches.restore()
+        restore_leftovers()
+
+        assert holder.guarded is original
+
     def it_replaces_a_wrapper_put_back_after_its_owner_deactivated(self) -> None:
         holder = make_holder()
         patches = Patches(INACTIVE)
