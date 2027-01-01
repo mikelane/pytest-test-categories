@@ -35,15 +35,19 @@ from __future__ import annotations
 import ipaddress
 import operator
 import socket
+from functools import partial
 from typing import (
     TYPE_CHECKING,
     Any,
 )
 
-from pydantic import Field
+from pydantic import (
+    Field,
+    PrivateAttr,
+)
 
 from pytest_test_categories.adapters.patching import (
-    mark_wrapper,
+    Patches,
     patchable_original,
 )
 from pytest_test_categories.exceptions import NetworkAccessViolationError
@@ -180,6 +184,10 @@ def _lookup_target(name: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> 
         return None
 
 
+def _unwrapped(original: Any) -> Any:  # noqa: ANN401
+    return original
+
+
 # Captured at import, before any test can have mocked them
 REAL_LOOKUPS: dict[str, Callable[..., Any]] = {name: getattr(socket, name) for name in _LOOKUP_TARGETS}
 
@@ -215,13 +223,11 @@ class SocketPatchingNetworkBlocker(NetworkBlockerPort):
     current_test_size: TestSize | None = Field(default=None, description='Test size')
     current_enforcement_mode: EnforcementMode | None = Field(default=None, description='Enforcement mode')
     current_test_nodeid: str = Field(default='', description='Test node ID')
+    _patches: Patches = PrivateAttr()
 
     def model_post_init(self, context: object, /) -> None:  # noqa: ARG002
-        """Initialize post-Pydantic setup, storing reference to original socket."""
-        # Store the original socket class as a private attribute (not a Pydantic field)
-        # This ensures we can always restore it even if patched multiple times
-        object.__setattr__(self, '_original_socket_class', None)
-        object.__setattr__(self, '_original_lookups', {})
+        """Initialize post-Pydantic setup."""
+        self._patches = Patches(self)
 
     def _do_activate(self, test_size: TestSize, enforcement_mode: EnforcementMode) -> None:
         """Install socket wrapper to intercept connection attempts.
@@ -237,31 +243,19 @@ class SocketPatchingNetworkBlocker(NetworkBlockerPort):
         self.current_test_size = test_size
         self.current_enforcement_mode = enforcement_mode
 
-        # Store original socket class before patching
-        object.__setattr__(self, '_original_socket_class', socket.socket)
-
-        # Create and install the patched socket class
-        socket.socket = self._create_patched_socket_class()  # type: ignore[misc,assignment]
+        self._patches.install(socket, 'socket', self._create_patched_socket_class)
         self._patch_lookups()
 
     def _patch_lookups(self) -> None:
         """Wrap the socket functions that consult a resolver."""
-        originals = {
-            name: original
-            for name, real in REAL_LOOKUPS.items()
-            if (original := patchable_original(getattr(socket, name), real)) is not None
-        }
-        object.__setattr__(self, '_original_lookups', originals)
         # Only small tests are restricted. Others get the originals, which clears
         # leftover wrappers and keeps the functions picklable.
         guarded = self.current_test_size == TestSize.SMALL
-        for name, original in originals.items():
-            setattr(socket, name, self._create_patched_lookup(name, original) if guarded else original)
-
-    def _restore_lookups(self) -> None:
-        for name, original in object.__getattribute__(self, '_original_lookups').items():
-            setattr(socket, name, original)
-        object.__setattr__(self, '_original_lookups', {})
+        for name, real in REAL_LOOKUPS.items():
+            original = patchable_original(getattr(socket, name), real)
+            if original is not None:
+                create = partial(self._create_patched_lookup, name) if guarded else _unwrapped
+                self._patches.install(socket, name, create, original)
 
     def _create_patched_lookup(self, name: str, original: Callable[..., Any]) -> Callable[..., Any]:
         """Create a lookup wrapper that reports lookups made by small tests.
@@ -281,7 +275,7 @@ class SocketPatchingNetworkBlocker(NetworkBlockerPort):
 
             return original(*args, **kwargs)
 
-        return mark_wrapper(patched_lookup, original, self)
+        return patched_lookup
 
     def _guards_lookups(self) -> bool:
         """Only an active, enforcing blocker guarding a small test restricts lookups.
@@ -301,17 +295,8 @@ class SocketPatchingNetworkBlocker(NetworkBlockerPort):
         self._report_violation(details, host, port, self.current_test_nodeid, lookup_function=name)
 
     def _do_deactivate(self) -> None:
-        """Restore the original socket.socket class.
-
-        Restores the original socket.socket class that was saved during
-        activation.
-
-        """
-        # Restore original socket class
-        original = object.__getattribute__(self, '_original_socket_class')
-        if original is not None:
-            socket.socket = original  # type: ignore[misc]
-        self._restore_lookups()
+        """Restore socket.socket and the lookup functions."""
+        self._patches.restore()
 
     def _do_check_connection_allowed(self, host: str, port: int) -> bool:  # noqa: ARG002
         """Check if connection to host:port is allowed by test size rules.
@@ -391,19 +376,14 @@ class SocketPatchingNetworkBlocker(NetworkBlockerPort):
         This is safe to call regardless of current state.
 
         """
-        # Restore original socket if we have one stored
-        original = object.__getattribute__(self, '_original_socket_class')
-        if original is not None:
-            socket.socket = original  # type: ignore[misc]
-            object.__setattr__(self, '_original_socket_class', None)
-        self._restore_lookups()
+        self._patches.restore()
 
         super().reset()
         self.current_test_size = None
         self.current_enforcement_mode = None
         self.current_test_nodeid = ''
 
-    def _create_patched_socket_class(self) -> type:
+    def _create_patched_socket_class(self, original_socket: type) -> type:
         """Create a socket class that intercepts connections.
 
         Returns:
@@ -411,9 +391,8 @@ class SocketPatchingNetworkBlocker(NetworkBlockerPort):
 
         """
         blocker = self
-        original_socket = object.__getattribute__(self, '_original_socket_class')
 
-        class BlockingSocket(original_socket):  # type: ignore[valid-type,misc]
+        class BlockingSocket(original_socket):  # type: ignore[misc]
             """Socket wrapper that enforces network blocking rules."""
 
             def connect(self, address: tuple[str, int] | object) -> None:

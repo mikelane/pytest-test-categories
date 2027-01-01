@@ -43,12 +43,13 @@ from typing import (
     Any,
 )
 
-from pydantic import Field
-
-from pytest_test_categories.adapters.database_optional_libraries import (
-    patch_optional_libraries,
-    restore_optional_libraries,
+from pydantic import (
+    Field,
+    PrivateAttr,
 )
+
+from pytest_test_categories.adapters.database_optional_libraries import patch_optional_libraries
+from pytest_test_categories.adapters.patching import Patches
 from pytest_test_categories.exceptions import DatabaseViolationError
 from pytest_test_categories.ports.database import (
     DatabaseBlockerPort,
@@ -93,18 +94,11 @@ class DatabasePatchingBlocker(DatabaseBlockerPort):
     current_test_size: TestSize | None = Field(default=None, description='Test size')
     current_enforcement_mode: EnforcementMode | None = Field(default=None, description='Enforcement mode')
     current_test_nodeid: str = Field(default='', description='Test node ID')
+    _patches: Patches = PrivateAttr()
 
     def model_post_init(self, context: object, /) -> None:  # noqa: ARG002
-        """Initialize post-Pydantic setup, storing references to original functions."""
-        object.__setattr__(self, '_original_sqlite3_connect', None)
-        # Placeholders for optional libraries
-        object.__setattr__(self, '_original_psycopg2_connect', None)
-        object.__setattr__(self, '_original_psycopg_connect', None)
-        object.__setattr__(self, '_original_pymysql_connect', None)
-        object.__setattr__(self, '_original_pymongo_client', None)
-        object.__setattr__(self, '_original_redis_redis', None)
-        object.__setattr__(self, '_original_redis_strict', None)
-        object.__setattr__(self, '_original_sqlalchemy_engine', None)
+        """Initialize post-Pydantic setup."""
+        self._patches = Patches(self)
 
     def _do_activate(
         self,
@@ -125,25 +119,14 @@ class DatabasePatchingBlocker(DatabaseBlockerPort):
         self.current_enforcement_mode = enforcement_mode
 
         # Always patch sqlite3 (standard library)
-        object.__setattr__(self, '_original_sqlite3_connect', sqlite3.connect)
-        sqlite3.connect = self._create_patched_sqlite3_connect()  # type: ignore[method-assign]
+        self._patches.install(sqlite3, 'connect', self._create_patched_sqlite3_connect)
 
         # Optionally patch other libraries if installed
-        self._patch_optional_libraries()
+        patch_optional_libraries(self._patches, self)
 
     def _do_deactivate(self) -> None:
-        """Restore the original database connection functions.
-
-        Restores all original connection functions that were saved during activation.
-
-        """
-        # Restore sqlite3
-        original_sqlite3 = object.__getattribute__(self, '_original_sqlite3_connect')
-        if original_sqlite3 is not None:
-            sqlite3.connect = original_sqlite3  # type: ignore[method-assign]
-
-        # Restore optional libraries
-        self._restore_optional_libraries()
+        """Restore the original database connection functions."""
+        self._patches.restore()
 
     def _do_check_connection_allowed(self, library: str, connection_string: str) -> bool:  # noqa: ARG002
         """Check if database connection is allowed by test size rules.
@@ -210,21 +193,17 @@ class DatabasePatchingBlocker(DatabaseBlockerPort):
         This is safe to call regardless of current state.
 
         """
-        # Restore sqlite3
-        original_sqlite3 = object.__getattribute__(self, '_original_sqlite3_connect')
-        if original_sqlite3 is not None:
-            sqlite3.connect = original_sqlite3  # type: ignore[method-assign]
-            object.__setattr__(self, '_original_sqlite3_connect', None)
-
-        # Restore optional libraries
-        self._restore_optional_libraries()
+        self._patches.restore()
 
         super().reset()
         self.current_test_size = None
         self.current_enforcement_mode = None
         self.current_test_nodeid = ''
 
-    def _create_patched_sqlite3_connect(self) -> Callable[..., sqlite3.Connection]:
+    def _create_patched_sqlite3_connect(
+        self,
+        original_connect: Callable[..., sqlite3.Connection],
+    ) -> Callable[..., sqlite3.Connection]:
         """Create a wrapper for sqlite3.connect that intercepts connections.
 
         Returns:
@@ -232,7 +211,6 @@ class DatabasePatchingBlocker(DatabaseBlockerPort):
 
         """
         blocker = self
-        original_connect = object.__getattribute__(self, '_original_sqlite3_connect')
 
         def patched_connect(
             database: str,
@@ -260,11 +238,3 @@ class DatabasePatchingBlocker(DatabaseBlockerPort):
             return original_connect(database, *args, **kwargs)
 
         return patched_connect
-
-    def _patch_optional_libraries(self) -> None:
-        """Patch optional database libraries if they are installed."""
-        patch_optional_libraries(self)
-
-    def _restore_optional_libraries(self) -> None:  # pragma: no cover
-        """Restore optional database libraries to their original state."""
-        restore_optional_libraries(self)

@@ -3,6 +3,11 @@
 Each wrapper records what it wraps and which blocker or monitor installed it, so
 that a wrapper left behind after deactivation is not mistaken for the original.
 
+A test's own patch can put a wrapper back after its owner has deactivated:
+monkeypatch and mocker save the wrapper as the original during the call phase and
+restore it during teardown. Every attribute replaced through Patches is
+remembered, so that restore_leftovers can repair it after teardown.
+
 """
 
 from __future__ import annotations
@@ -19,6 +24,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 _WRAPPED_BY = '__test_categories_wrapped_by__'
+
+# Every attribute any blocker or monitor has replaced. The holder is kept, not its
+# name, because pyfakefs rebinds the module globals a later lookup would go through.
+_PATCHED: dict[tuple[int, str], tuple[Any, str]] = {}
 
 
 class _WrapperOwner(Protocol):
@@ -37,6 +46,62 @@ def mark_wrapper(
     """Record what a patching wrapper wraps, and which blocker or monitor installed it."""
     setattr(wrapper, _WRAPPED_BY, (wrapper, original, owner))
     return wrapper
+
+
+class Patches:
+    """The attributes one blocker or monitor has replaced."""
+
+    def __init__(self, owner: _WrapperOwner) -> None:
+        """Remember who installs the wrappers."""
+        self._owner = owner
+        self._installed: list[tuple[Any, str, Any, Any]] = []
+
+    def install(
+        self,
+        holder: object,
+        name: str,
+        create: Callable[[Any], Any],
+        original: Callable[..., Any] | None = None,
+    ) -> None:
+        """Replace an attribute with what create makes of the original.
+
+        The original defaults to the current value, looking beneath wrappers
+        left behind. A create that returns the original installs no wrapper.
+
+        """
+        if original is None:
+            original = unwrap_leftover(getattr(holder, name))
+        wrapper = create(original)
+        if wrapper is not original:
+            mark_wrapper(wrapper, original, self._owner)
+        setattr(holder, name, wrapper)
+        _PATCHED[id(holder), name] = (holder, name)
+        self._installed.append((holder, name, wrapper, original))
+
+    def restore(self) -> None:
+        """Put the originals back where the installed wrappers are still in place.
+
+        Anything else found there was put there by someone else, such as a
+        session-scoped mock, and is left alone.
+
+        """
+        installed, self._installed = self._installed, []
+        for holder, name, wrapper, original in reversed(installed):
+            if vars(holder).get(name) is wrapper:
+                setattr(holder, name, original)
+
+
+def restore_leftovers() -> None:
+    """Remove the wrappers of inactive owners from every attribute ever patched.
+
+    The wrapper of an owner that is still active is left in place.
+
+    """
+    for holder, name in list(_PATCHED.values()):
+        current = vars(holder).get(name)
+        original = unwrap_leftover(current)
+        if original is not current:
+            setattr(holder, name, original)
 
 
 def unwrap_leftover(function: Callable[..., Any]) -> Callable[..., Any]:

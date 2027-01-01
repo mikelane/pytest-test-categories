@@ -1,0 +1,124 @@
+"""A test's own patch of a guarded function must not leave the plugin's wrapper behind (#255).
+
+The plugin patches around the call phase, but monkeypatch and mocker undo during
+teardown, putting back the wrapper they saved as the original.
+
+Every run is a separate process, and the checks run in unsized tests, where no
+blocker is active. A later activation would otherwise repair the leftover and
+hide the bug.
+
+"""
+
+from __future__ import annotations
+
+import pytest
+
+TARGETS_CONFTEST = """
+from __future__ import annotations
+
+import asyncio
+import builtins
+import concurrent.futures
+import os
+import pathlib
+import shutil
+import socket
+import sqlite3
+import subprocess
+import threading
+import time
+from multiprocessing.process import BaseProcess
+
+HOLDERS = [
+    (builtins, ['open']),
+    (pathlib.Path, ['read_text', 'write_text', 'read_bytes', 'write_bytes', 'open']),
+    (pathlib.Path, ['unlink', 'mkdir', 'rmdir', 'rename', 'replace']),
+    (os, ['remove', 'unlink', 'mkdir', 'makedirs', 'rmdir', 'rename', 'replace', 'system', 'popen']),
+    (os, [name for name in dir(os) if name.startswith(('exec', 'spawn'))]),
+    (shutil, ['copy', 'copy2', 'copytree', 'move', 'rmtree']),
+    (subprocess, ['Popen', 'run', 'call', 'check_call', 'check_output']),
+    (BaseProcess, ['start']),
+    (socket, ['socket', 'gethostbyname', 'gethostbyname_ex', 'getaddrinfo', 'gethostbyaddr', 'getnameinfo']),
+    (time, ['sleep']),
+    (asyncio, ['sleep']),
+    (sqlite3, ['connect']),
+    (threading, ['Thread']),
+    (concurrent.futures.ThreadPoolExecutor, ['__init__']),
+    (concurrent.futures, ['ProcessPoolExecutor']),
+]
+ALL = {f'{holder.__name__}.{name}': (holder, name) for holder, names in HOLDERS for name in names}
+ONE_PER_ADAPTER = [
+    'Path.mkdir',
+    'subprocess.Popen',
+    'socket.socket',
+    'asyncio.sleep',
+    'sqlite3.connect',
+    'ThreadPoolExecutor.__init__',
+]
+REAL = {label: getattr(holder, name) for label, (holder, name) in ALL.items()}
+
+
+def replacement(*args, **kwargs):
+    return None
+
+
+def patch_with(patch, labels):
+    for label in labels:
+        patch(*ALL[label], replacement)
+
+
+def not_real(labels):
+    return [label for label in labels if getattr(*ALL[label]) is not REAL[label]]
+"""
+
+
+PATCHERS = {'monkeypatch': 'monkeypatch.setattr', 'mocker': 'mocker.patch.object'}
+
+
+def _run_patching_test(pytester: pytest.Pytester, size: str, fixture: str, labels: str, mode: str) -> pytest.RunResult:
+    pytester.makeconftest(TARGETS_CONFTEST)
+    pytester.makepyfile(
+        test_leak=f"""
+        import pytest
+        from conftest import ALL, ONE_PER_ADAPTER, not_real, patch_with
+
+        @pytest.mark.{size}
+        def test_patches({fixture}):
+            patch_with({PATCHERS[fixture]}, {labels})
+
+        def test_finds_the_real_functions():
+            assert not_real({labels}) == []
+        """
+    )
+    return pytester.runpytest_subprocess(f'--test-categories-enforcement={mode}')
+
+
+@pytest.mark.medium
+class DescribeRestoringAfterATestsOwnPatch:
+    def it_restores_every_function_a_small_test_patched(self, pytester: pytest.Pytester) -> None:
+        result = _run_patching_test(pytester, 'small', 'monkeypatch', 'ALL', 'strict')
+
+        result.assert_outcomes(passed=2)
+
+    @pytest.mark.parametrize(
+        ('fixture', 'mode'),
+        [
+            pytest.param('monkeypatch', 'warn', id='monkeypatch-warn'),
+            pytest.param('mocker', 'strict', id='mocker-strict'),
+        ],
+    )
+    def it_restores_what_each_adapter_patched(self, pytester: pytest.Pytester, fixture: str, mode: str) -> None:
+        result = _run_patching_test(pytester, 'small', fixture, 'ONE_PER_ADAPTER', mode)
+
+        result.assert_outcomes(passed=2)
+
+    def it_restores_what_a_medium_test_patched(self, pytester: pytest.Pytester) -> None:
+        result = _run_patching_test(
+            pytester,
+            'medium',
+            'monkeypatch',
+            "['socket.socket', 'sqlite3.connect']",
+            'strict',
+        )
+
+        result.assert_outcomes(passed=2)

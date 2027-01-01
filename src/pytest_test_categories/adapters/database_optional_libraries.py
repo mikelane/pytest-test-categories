@@ -9,18 +9,18 @@ that the two halves change for different reasons:
 - Core sqlite3 logic changes when enforcement semantics change.
 - Optional-library code changes when a new library needs support.
 
-The public interface is two functions:
+The public interface is one function, whose patches the caller restores:
 
-    patch_optional_libraries(blocker)
-    restore_optional_libraries(blocker)
+    patch_optional_libraries(patches, blocker)
 
-Neither function imports DatabasePatchingBlocker at runtime; the TYPE_CHECKING
+It does not import DatabasePatchingBlocker at runtime; the TYPE_CHECKING
 guard prevents a circular import while preserving static-analysis support.
 
 """
 
 from __future__ import annotations
 
+from functools import partial
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -30,147 +30,60 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from pytest_test_categories.adapters.database import DatabasePatchingBlocker
+    from pytest_test_categories.adapters.patching import Patches
 
 
-def patch_optional_libraries(blocker: DatabasePatchingBlocker) -> None:
+def patch_optional_libraries(patches: Patches, blocker: DatabasePatchingBlocker) -> None:
     """Attempt to patch each optional library. Skip libraries not installed.
 
     Args:
+        patches: Records the replacements so that the blocker can restore them.
         blocker: The active DatabasePatchingBlocker that intercepts connections.
 
     """
-    # Try to patch psycopg2 (PostgreSQL)
     try:  # pragma: no cover
         import psycopg2  # noqa: PLC0415
 
-        object.__setattr__(blocker, '_original_psycopg2_connect', psycopg2.connect)
-        psycopg2.connect = _create_patched_generic_connect(blocker, 'psycopg2', psycopg2.connect)
+        patches.install(psycopg2, 'connect', partial(_create_patched_generic_connect, blocker, 'psycopg2'))
     except ImportError:
         pass
 
-    # Try to patch psycopg (PostgreSQL 3.x)
     try:  # pragma: no cover
         import psycopg  # noqa: PLC0415
 
-        object.__setattr__(blocker, '_original_psycopg_connect', psycopg.connect)
-        psycopg.connect = _create_patched_generic_connect(blocker, 'psycopg', psycopg.connect)  # type: ignore[method-assign]
+        patches.install(psycopg, 'connect', partial(_create_patched_generic_connect, blocker, 'psycopg'))
     except ImportError:
         pass
 
-    # Try to patch pymysql (MySQL)
     try:  # pragma: no cover
         import pymysql  # noqa: PLC0415
 
-        object.__setattr__(blocker, '_original_pymysql_connect', pymysql.connect)
-        pymysql.connect = _create_patched_generic_connect(blocker, 'pymysql', pymysql.connect)
+        patches.install(pymysql, 'connect', partial(_create_patched_generic_connect, blocker, 'pymysql'))
     except ImportError:
         pass
 
-    # Try to patch pymongo (MongoDB)
     try:  # pragma: no cover
         import pymongo  # noqa: PLC0415
 
-        object.__setattr__(blocker, '_original_pymongo_client', pymongo.MongoClient)
-        pymongo.MongoClient = _create_patched_mongo_client(blocker, pymongo.MongoClient)  # type: ignore[misc]
+        patches.install(pymongo, 'MongoClient', partial(_create_patched_mongo_client, blocker))
     except ImportError:
         pass
 
-    # Try to patch redis
     try:  # pragma: no cover
         import redis as redis_module  # noqa: PLC0415
 
-        object.__setattr__(blocker, '_original_redis_redis', redis_module.Redis)
-        object.__setattr__(blocker, '_original_redis_strict', redis_module.StrictRedis)
-        redis_module.Redis = _create_patched_redis_class(blocker, 'redis.Redis', redis_module.Redis)  # type: ignore[misc]
-        redis_module.StrictRedis = _create_patched_redis_class(blocker, 'redis.StrictRedis', redis_module.StrictRedis)  # type: ignore[misc]
+        for name in ('Redis', 'StrictRedis'):
+            create = partial(_create_patched_redis_class, blocker, f'redis.{name}')
+            patches.install(redis_module, name, create)
     except ImportError:
         pass
 
-    # Try to patch sqlalchemy
     try:  # pragma: no cover
         import sqlalchemy  # noqa: PLC0415
 
-        object.__setattr__(blocker, '_original_sqlalchemy_engine', sqlalchemy.create_engine)
-        sqlalchemy.create_engine = _create_patched_sqlalchemy_engine(blocker, sqlalchemy.create_engine)  # type: ignore[method-assign]
+        patches.install(sqlalchemy, 'create_engine', partial(_create_patched_sqlalchemy_engine, blocker))
     except ImportError:
         pass
-
-
-def restore_optional_libraries(blocker: DatabasePatchingBlocker) -> None:  # pragma: no cover  # noqa: C901, PLR0915
-    """Restore each optional library if it was patched.
-
-    Args:
-        blocker: The DatabasePatchingBlocker whose saved originals will be restored.
-
-    """
-    # Restore psycopg2
-    original_psycopg2 = object.__getattribute__(blocker, '_original_psycopg2_connect')
-    if original_psycopg2 is not None:
-        try:
-            import psycopg2  # noqa: PLC0415
-
-            psycopg2.connect = original_psycopg2
-        except ImportError:
-            pass
-        object.__setattr__(blocker, '_original_psycopg2_connect', None)
-
-    # Restore psycopg
-    original_psycopg = object.__getattribute__(blocker, '_original_psycopg_connect')
-    if original_psycopg is not None:
-        try:
-            import psycopg  # noqa: PLC0415
-
-            psycopg.connect = original_psycopg  # type: ignore[method-assign]
-        except ImportError:
-            pass
-        object.__setattr__(blocker, '_original_psycopg_connect', None)
-
-    # Restore pymysql
-    original_pymysql = object.__getattribute__(blocker, '_original_pymysql_connect')
-    if original_pymysql is not None:
-        try:
-            import pymysql  # noqa: PLC0415
-
-            pymysql.connect = original_pymysql
-        except ImportError:
-            pass
-        object.__setattr__(blocker, '_original_pymysql_connect', None)
-
-    # Restore pymongo
-    original_pymongo = object.__getattribute__(blocker, '_original_pymongo_client')
-    if original_pymongo is not None:
-        try:
-            import pymongo  # noqa: PLC0415
-
-            pymongo.MongoClient = original_pymongo  # type: ignore[misc]
-        except ImportError:
-            pass
-        object.__setattr__(blocker, '_original_pymongo_client', None)
-
-    # Restore redis
-    original_redis = object.__getattribute__(blocker, '_original_redis_redis')
-    original_strict = object.__getattribute__(blocker, '_original_redis_strict')
-    if original_redis is not None:
-        try:
-            import redis as redis_module  # noqa: PLC0415
-
-            redis_module.Redis = original_redis  # type: ignore[misc]
-            redis_module.StrictRedis = original_strict  # type: ignore[misc]
-        except ImportError:
-            pass
-        object.__setattr__(blocker, '_original_redis_redis', None)
-        object.__setattr__(blocker, '_original_redis_strict', None)
-
-    # Restore sqlalchemy
-    original_sqlalchemy = object.__getattribute__(blocker, '_original_sqlalchemy_engine')
-    if original_sqlalchemy is not None:
-        try:
-            import sqlalchemy  # noqa: PLC0415
-
-            sqlalchemy.create_engine = original_sqlalchemy  # type: ignore[method-assign]
-        except ImportError:
-            pass
-        object.__setattr__(blocker, '_original_sqlalchemy_engine', None)
 
 
 def _create_patched_generic_connect(  # pragma: no cover

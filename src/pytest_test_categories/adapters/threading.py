@@ -35,12 +35,18 @@ import concurrent.futures
 import sys
 import threading
 import warnings
-from typing import TYPE_CHECKING
+from typing import (
+    TYPE_CHECKING,
+    Any,
+)
 
-from pydantic import Field
+from pydantic import (
+    Field,
+    PrivateAttr,
+)
 
 from pytest_test_categories.adapters.patching import (
-    mark_wrapper,
+    Patches,
     patchable_original,
 )
 from pytest_test_categories.ports.network import (
@@ -64,6 +70,10 @@ _REAL_THREAD = threading.Thread
 _REAL_PROCESS_POOL_EXECUTOR = concurrent.futures.ProcessPoolExecutor
 _ThreadPoolExecutor = concurrent.futures.ThreadPoolExecutor
 _REAL_EXECUTOR_INIT = _ThreadPoolExecutor.__init__
+
+
+def _unwrapped(original: Any) -> Any:  # noqa: ANN401
+    return original
 
 
 # Frames in these modules are part of creating a thread, not the code that asked for one
@@ -116,12 +126,11 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
     current_test_size: TestSize | None = Field(default=None, description='Test size')
     current_enforcement_mode: EnforcementMode | None = Field(default=None, description='Enforcement mode')
     current_test_nodeid: str = Field(default='', description='Test node ID')
+    _patches: Patches = PrivateAttr()
 
     def model_post_init(self, context: object, /) -> None:  # noqa: ARG002
-        """Initialize post-Pydantic setup, storing reference to original classes."""
-        object.__setattr__(self, '_original_thread_class', None)
-        object.__setattr__(self, '_original_thread_pool_executor_init', None)
-        object.__setattr__(self, '_original_process_pool_executor', None)
+        """Initialize post-Pydantic setup."""
+        self._patches = Patches(self)
 
     @property
     def is_monitoring(self) -> bool:
@@ -155,59 +164,33 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
         self.current_test_size = test_size
         self.current_enforcement_mode = enforcement_mode
 
-        object.__setattr__(self, '_original_thread_class', patchable_original(threading.Thread, _REAL_THREAD))
-        object.__setattr__(
-            self,
-            '_original_thread_pool_executor_init',
-            patchable_original(_ThreadPoolExecutor.__init__, _REAL_EXECUTOR_INIT),
+        self._guard(threading, 'Thread', _REAL_THREAD, self._create_patched_thread_class)
+        self._guard(
+            _ThreadPoolExecutor, '__init__', _REAL_EXECUTOR_INIT, self._create_patched_thread_pool_executor_init
         )
-        object.__setattr__(
-            self,
-            '_original_process_pool_executor',
-            patchable_original(concurrent.futures.ProcessPoolExecutor, _REAL_PROCESS_POOL_EXECUTOR),
+        self._guard(
+            concurrent.futures,
+            'ProcessPoolExecutor',
+            _REAL_PROCESS_POOL_EXECUTOR,
+            self._create_patched_process_pool_executor,
         )
 
-        self._patch_thread_class()
-        self._patch_executor_init()
-        self._patch_process_pool_executor()
-
-    def _patch_thread_class(self) -> None:
-        original = object.__getattribute__(self, '_original_thread_class')
+    def _guard(
+        self,
+        holder: object,
+        name: str,
+        real: Callable[..., Any],
+        create: Callable[[Any], Any],
+    ) -> None:
+        """Wrap an attribute for small tests, unless a test has replaced it."""
+        original = patchable_original(getattr(holder, name), real)
         if original is not None:
             guarded = self.current_test_size == TestSize.SMALL
-            threading.Thread = self._create_patched_thread_class() if guarded else original  # type: ignore[misc,assignment]
-
-    def _patch_executor_init(self) -> None:
-        original = object.__getattribute__(self, '_original_thread_pool_executor_init')
-        if original is not None:
-            guarded = self.current_test_size == TestSize.SMALL
-            wrapper = self._create_patched_thread_pool_executor_init() if guarded else original
-            _ThreadPoolExecutor.__init__ = wrapper  # type: ignore[method-assign]
-
-    def _patch_process_pool_executor(self) -> None:
-        original = object.__getattribute__(self, '_original_process_pool_executor')
-        if original is not None:
-            guarded = self.current_test_size == TestSize.SMALL
-            wrapper = self._create_patched_process_pool_executor() if guarded else original
-            concurrent.futures.ProcessPoolExecutor = wrapper  # type: ignore[misc,assignment]
+            self._patches.install(holder, name, create if guarded else _unwrapped, original)
 
     def _do_deactivate(self) -> None:
-        """Restore the original threading classes.
-
-        Restores all original classes that were saved during activation.
-
-        """
-        original_thread = object.__getattribute__(self, '_original_thread_class')
-        if original_thread is not None:
-            threading.Thread = original_thread  # type: ignore[misc]
-
-        original_executor_init = object.__getattribute__(self, '_original_thread_pool_executor_init')
-        if original_executor_init is not None:
-            _ThreadPoolExecutor.__init__ = original_executor_init  # type: ignore[method-assign]
-
-        original_process_executor = object.__getattribute__(self, '_original_process_pool_executor')
-        if original_process_executor is not None:
-            concurrent.futures.ProcessPoolExecutor = original_process_executor  # type: ignore[misc]
+        """Restore the original threading classes."""
+        self._patches.restore()
 
     def _do_on_thread_creation(self, thread_type: str, test_nodeid: str) -> None:
         """Emit a pytest warning for thread creation in small tests.
@@ -233,27 +216,14 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
         This is safe to call regardless of current state.
 
         """
-        original_thread = object.__getattribute__(self, '_original_thread_class')
-        if original_thread is not None:
-            threading.Thread = original_thread  # type: ignore[misc]
-            object.__setattr__(self, '_original_thread_class', None)
-
-        original_executor_init = object.__getattribute__(self, '_original_thread_pool_executor_init')
-        if original_executor_init is not None:
-            _ThreadPoolExecutor.__init__ = original_executor_init  # type: ignore[method-assign]
-            object.__setattr__(self, '_original_thread_pool_executor_init', None)
-
-        original_process_executor = object.__getattribute__(self, '_original_process_pool_executor')
-        if original_process_executor is not None:
-            concurrent.futures.ProcessPoolExecutor = original_process_executor  # type: ignore[misc]
-            object.__setattr__(self, '_original_process_pool_executor', None)
+        self._patches.restore()
 
         super().reset()
         self.current_test_size = None
         self.current_enforcement_mode = None
         self.current_test_nodeid = ''
 
-    def _create_patched_thread_class(self) -> type:
+    def _create_patched_thread_class(self, original_thread: Any) -> type:  # noqa: ANN401
         """Create a Thread class that emits warnings on creation.
 
         Returns:
@@ -267,9 +237,8 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
 
         """
         monitor = self
-        original_thread = object.__getattribute__(self, '_original_thread_class')
 
-        class MonitoringThread(original_thread):  # type: ignore[valid-type,misc]
+        class MonitoringThread(original_thread):  # type: ignore[misc]
             """Thread wrapper that emits warnings for small tests."""
 
             def __init__(self, *args: object, **kwargs: object) -> None:
@@ -278,10 +247,12 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
                     monitor._do_on_thread_creation('threading.Thread', monitor.current_test_nodeid)  # noqa: SLF001
                 original_thread.__init__(self, *args, **kwargs)
 
-        mark_wrapper(MonitoringThread, original_thread, self)
         return MonitoringThread
 
-    def _create_patched_thread_pool_executor_init(self) -> Callable[..., None]:
+    def _create_patched_thread_pool_executor_init(
+        self,
+        original_init: Callable[..., None],
+    ) -> Callable[..., None]:
         """Create a ThreadPoolExecutor initializer that emits warnings.
 
         The initializer is patched instead of the class so that executors are also
@@ -292,7 +263,6 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
 
         """
         monitor = self
-        original_init = object.__getattribute__(self, '_original_thread_pool_executor_init')
 
         def monitored_init(executor: object, *args: object, **kwargs: object) -> None:
             """Initialize executor and emit warning if monitoring small tests."""
@@ -302,9 +272,9 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
                 )
             original_init(executor, *args, **kwargs)
 
-        return mark_wrapper(monitored_init, original_init, self)
+        return monitored_init
 
-    def _create_patched_process_pool_executor(self) -> type:
+    def _create_patched_process_pool_executor(self, original_executor: type) -> type:
         """Create a ProcessPoolExecutor class that emits warnings on creation.
 
         Returns:
@@ -312,9 +282,8 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
 
         """
         monitor = self
-        original_executor = object.__getattribute__(self, '_original_process_pool_executor')
 
-        class MonitoringProcessPoolExecutor(original_executor):  # type: ignore[valid-type,misc]
+        class MonitoringProcessPoolExecutor(original_executor):  # type: ignore[misc]
             """ProcessPoolExecutor wrapper that emits warnings for small tests."""
 
             def __init__(self, *args: object, **kwargs: object) -> None:
@@ -325,5 +294,4 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
                     )
                 super().__init__(*args, **kwargs)
 
-        mark_wrapper(MonitoringProcessPoolExecutor, original_executor, self)
         return MonitoringProcessPoolExecutor

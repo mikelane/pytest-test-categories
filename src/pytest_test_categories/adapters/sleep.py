@@ -40,8 +40,12 @@ from typing import (
     Any,
 )
 
-from pydantic import Field
+from pydantic import (
+    Field,
+    PrivateAttr,
+)
 
+from pytest_test_categories.adapters.patching import Patches
 from pytest_test_categories.exceptions import SleepViolationError
 from pytest_test_categories.ports.network import EnforcementMode
 from pytest_test_categories.ports.sleep import SleepBlockerPort
@@ -83,11 +87,11 @@ class SleepPatchingBlocker(SleepBlockerPort):
     current_test_size: TestSize | None = Field(default=None, description='Test size')
     current_enforcement_mode: EnforcementMode | None = Field(default=None, description='Enforcement mode')
     current_test_nodeid: str = Field(default='', description='Test node ID')
+    _patches: Patches = PrivateAttr()
 
     def model_post_init(self, context: object, /) -> None:  # noqa: ARG002
-        """Initialize post-Pydantic setup, storing references to original functions."""
-        object.__setattr__(self, '_original_time_sleep', None)
-        object.__setattr__(self, '_original_asyncio_sleep', None)
+        """Initialize post-Pydantic setup."""
+        self._patches = Patches(self)
 
     def _do_activate(
         self,
@@ -107,31 +111,12 @@ class SleepPatchingBlocker(SleepBlockerPort):
         self.current_test_size = test_size
         self.current_enforcement_mode = enforcement_mode
 
-        # Store originals
-        object.__setattr__(self, '_original_time_sleep', time.sleep)
-        object.__setattr__(self, '_original_asyncio_sleep', asyncio.sleep)
-
-        # Install patches
-        time.sleep = self._create_patched_time_sleep()
-        asyncio.sleep = self._create_patched_asyncio_sleep()  # type: ignore[assignment]
+        self._patches.install(time, 'sleep', self._create_patched_time_sleep)
+        self._patches.install(asyncio, 'sleep', self._create_patched_asyncio_sleep)
 
     def _do_deactivate(self) -> None:
-        """Restore the original sleep functions.
-
-        Restores all original functions that were saved during activation.
-
-        """
-        self._restore_originals()
-
-    def _restore_originals(self) -> None:
-        """Restore all original functions from stored references."""
-        original_time_sleep = object.__getattribute__(self, '_original_time_sleep')
-        if original_time_sleep is not None:
-            time.sleep = original_time_sleep
-
-        original_asyncio_sleep = object.__getattribute__(self, '_original_asyncio_sleep')
-        if original_asyncio_sleep is not None:
-            asyncio.sleep = original_asyncio_sleep
+        """Restore the original sleep functions."""
+        self._patches.restore()
 
     def _do_check_sleep_allowed(self, function: str, duration: float) -> bool:  # noqa: ARG002
         """Check if sleep call is allowed by test size rules.
@@ -195,18 +180,17 @@ class SleepPatchingBlocker(SleepBlockerPort):
         This is safe to call regardless of current state.
 
         """
-        self._restore_originals()
-
-        # Clear stored references
-        object.__setattr__(self, '_original_time_sleep', None)
-        object.__setattr__(self, '_original_asyncio_sleep', None)
+        self._patches.restore()
 
         super().reset()
         self.current_test_size = None
         self.current_enforcement_mode = None
         self.current_test_nodeid = ''
 
-    def _create_patched_time_sleep(self) -> Callable[[float], None]:
+    def _create_patched_time_sleep(
+        self,
+        original_sleep: Callable[[float], None],
+    ) -> Callable[[float], None]:
         """Create a wrapper for time.sleep that intercepts sleep calls.
 
         Returns:
@@ -214,7 +198,6 @@ class SleepPatchingBlocker(SleepBlockerPort):
 
         """
         blocker = self
-        original_sleep = object.__getattribute__(self, '_original_time_sleep')
 
         def patched_sleep(seconds: float) -> None:
             """Check sleep permissions before delegating to actual sleep.
@@ -234,7 +217,10 @@ class SleepPatchingBlocker(SleepBlockerPort):
 
         return patched_sleep
 
-    def _create_patched_asyncio_sleep(self) -> Callable[[float], Coroutine[Any, Any, None]]:
+    def _create_patched_asyncio_sleep(
+        self,
+        original_sleep: Callable[..., Coroutine[Any, Any, Any]],
+    ) -> Callable[..., Coroutine[Any, Any, Any]]:
         """Create a wrapper for asyncio.sleep that intercepts sleep calls.
 
         Returns:
@@ -242,7 +228,6 @@ class SleepPatchingBlocker(SleepBlockerPort):
 
         """
         blocker = self
-        original_sleep = object.__getattribute__(self, '_original_asyncio_sleep')
 
         async def patched_sleep(delay: float) -> None:
             """Check sleep permissions before delegating to actual sleep.
