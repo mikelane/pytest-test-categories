@@ -220,7 +220,7 @@ def test_retries(mocker):
 
 Your mock is not removed when blocking ends: a module- or session-scoped patch lasts as long as its fixture. That includes a module- or session-scoped mock made in a test body: later tests treat it as a mock made before their body, so where the table says your mock is called, that function is not guarded in them, and for `builtins.open` that turns off all filesystem blocking.
 
-`monkeypatch` and `mocker` undo during teardown, after the plugin has stopped blocking, so they can put the plugin's wrapper back. The plugin removes it after each test's teardown. A wrapper reached before then, for example by fixture teardown code, calls the real function without reporting a violation, and so does a reference your test kept. During a later test that is guarded, a kept reference is checked under that test's rules.
+`monkeypatch` and `mocker` undo during teardown, after the plugin has stopped blocking, so they can put the plugin's wrapper back. The plugin removes it before each test body and after each test's teardown. A wrapper reached before then, for example by fixture teardown code, calls the real function without reporting a violation, and so does a reference your test kept. During a later test that is guarded, a kept reference is checked under that test's rules.
 
 ## Best Practices
 
