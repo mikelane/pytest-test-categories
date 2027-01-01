@@ -146,6 +146,14 @@ class DescribePatches:
 
         assert holder.guarded() is original
 
+    def it_leaves_a_missing_attribute_missing(self) -> None:
+        holder = make_holder()
+        del holder.guarded
+
+        Patches(INACTIVE).install(holder, 'guarded', make_wrapper)
+
+        assert not hasattr(holder, 'guarded')
+
 
 @pytest.mark.small
 class DescribeRestoreLeftovers:

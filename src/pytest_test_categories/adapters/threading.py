@@ -180,7 +180,7 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
         create: Callable[[Any], Any],
     ) -> None:
         """Wrap an attribute for small tests, unless a test has replaced it."""
-        original = patchable_original(getattr(holder, name), real)
+        original = patchable_original(getattr(holder, name, None), real)
         if original is not None:
             guarded = self.current_test_size == TestSize.SMALL
             self._patches.install(holder, name, create if guarded else leave_unguarded, original)

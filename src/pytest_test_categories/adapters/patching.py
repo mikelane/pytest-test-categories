@@ -91,9 +91,12 @@ class Patches:
         """Replace an attribute with what create makes of the original.
 
         The original defaults to the current value, looking beneath wrappers
-        left behind. A create that returns the original installs no wrapper.
+        left behind. A create that returns the original installs no wrapper. An
+        attribute that is not there, because a test deleted it, is left that way.
 
         """
+        if not hasattr(holder, name):
+            return
         if original is None:
             original = unwrap_leftover(getattr(holder, name))
         wrapper = create(original)
@@ -151,14 +154,17 @@ def unwrap_leftover(function: Callable[..., Any]) -> Callable[..., Any]:
     return unwrap_leftover(record[0])
 
 
-def patchable_original(function: Callable[..., Any], real: Callable[..., Any]) -> Callable[..., Any] | None:
+def patchable_original(function: Callable[..., Any] | None, real: Callable[..., Any]) -> Callable[..., Any] | None:
     """Return what a new wrapper around function should wrap, if anything.
 
     A function that is no longer the real one, looking beneath our own wrappers,
     has been replaced, usually by a test's mock. Wrapping it would report the
-    mock as the real thing, so it is left alone and None is returned.
+    mock as the real thing, so it is left alone and None is returned. A deleted
+    function, passed as None, is left deleted.
 
     """
+    if function is None:
+        return None
     original = unwrap_leftover(function)
     return original if _beneath_wrappers(original) is real else None
 

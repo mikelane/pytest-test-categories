@@ -396,3 +396,41 @@ class DescribeAStubThatAnswersEveryAttribute:
         result = pytester.runpytest_subprocess('--test-categories-enforcement=strict', '-p', 'no:randomly')
 
         result.assert_outcomes(passed=3)
+
+
+@pytest.mark.medium
+class DescribeADeletedGuardedFunction:
+    @pytest.mark.parametrize(
+        ('module', 'name'),
+        [
+            ('time', 'sleep'),
+            ('subprocess', 'run'),
+            ('socket', 'getaddrinfo'),
+            ('threading', 'Thread'),
+            ('os', 'execv'),
+        ],
+    )
+    def it_does_not_stop_the_next_small_test(self, pytester: pytest.Pytester, module: str, name: str) -> None:
+        pytester.makepyfile(
+            test_case=f"""
+            import {module}
+            import pytest
+
+            @pytest.fixture(scope='module')
+            def patch():
+                with pytest.MonkeyPatch.context() as patch:
+                    yield patch
+
+            @pytest.mark.small
+            def test_deletes(patch):
+                patch.delattr({module}, '{name}')
+
+            @pytest.mark.small
+            def test_next():
+                pass
+            """
+        )
+
+        result = pytester.runpytest_subprocess('--test-categories-enforcement=strict', '-p', 'no:randomly')
+
+        result.assert_outcomes(passed=2)

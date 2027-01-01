@@ -249,7 +249,7 @@ class SocketPatchingNetworkBlocker(NetworkBlockerPort):
         # leftover wrappers and keeps the functions picklable.
         guarded = self.current_test_size == TestSize.SMALL
         for name, real in REAL_LOOKUPS.items():
-            original = patchable_original(getattr(socket, name), real)
+            original = patchable_original(getattr(socket, name, None), real)
             if original is not None:
                 create = partial(self._create_patched_lookup, name) if guarded else leave_unguarded
                 self._patches.install(socket, name, create, original)
