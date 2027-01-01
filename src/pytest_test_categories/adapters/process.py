@@ -264,7 +264,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
             True if the spawn is allowed, False if it should be blocked.
 
         """
-        return self.current_test_size != TestSize.SMALL
+        return self.state != BlockerState.ACTIVE or self.current_test_size != TestSize.SMALL
 
     def _do_on_violation(
         self,

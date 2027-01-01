@@ -58,7 +58,10 @@ from pytest_test_categories.ports.filesystem import (
     FilesystemBlockerPort,
     FilesystemOperation,
 )
-from pytest_test_categories.ports.network import EnforcementMode
+from pytest_test_categories.ports.network import (
+    BlockerState,
+    EnforcementMode,
+)
 from pytest_test_categories.types import TestSize
 
 if TYPE_CHECKING:
@@ -237,6 +240,9 @@ class FilesystemPatchingBlocker(FilesystemBlockerPort):
             True if the access is allowed, False if it should be blocked.
 
         """
+        if self.state != BlockerState.ACTIVE:
+            # Reached through a wrapper kept past deactivation, e.g. during teardown
+            return True
         if self._worker_replacement.is_happening_here():
             # A violation here would kill the pool's management thread instead of failing the test.
             return True

@@ -314,6 +314,9 @@ class SocketPatchingNetworkBlocker(NetworkBlockerPort):
             True if the connection is allowed, False if it should be blocked.
 
         """
+        if self.state != BlockerState.ACTIVE:
+            # Reached through a wrapper kept past deactivation, e.g. during teardown
+            return True
         if self.current_test_size == TestSize.SMALL:
             # Small tests cannot access any network
             return False

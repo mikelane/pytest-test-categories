@@ -8,6 +8,11 @@ monkeypatch and mocker save the wrapper as the original during the call phase an
 restore it during teardown. Every attribute replaced through Patches is
 remembered, so that restore_leftovers can repair it after teardown.
 
+Wrappers can still be reached once their owner has deactivated, during teardown
+or through a reference a test kept, and then call the real function silently.
+Owners are shared and reused, so a wrapper kept from an earlier test finds its
+owner active again during the next one and enforces that test's rules.
+
 """
 
 from __future__ import annotations

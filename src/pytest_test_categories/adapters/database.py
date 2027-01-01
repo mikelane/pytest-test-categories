@@ -55,7 +55,10 @@ from pytest_test_categories.ports.database import (
     DatabaseBlockerPort,
     is_coverage_data_file,
 )
-from pytest_test_categories.ports.network import EnforcementMode
+from pytest_test_categories.ports.network import (
+    BlockerState,
+    EnforcementMode,
+)
 from pytest_test_categories.types import TestSize
 
 if TYPE_CHECKING:
@@ -144,6 +147,9 @@ class DatabasePatchingBlocker(DatabaseBlockerPort):
             True if the connection is allowed, False if it should be blocked.
 
         """
+        if self.state != BlockerState.ACTIVE:
+            # Reached through a wrapper kept past deactivation, e.g. during teardown
+            return True
         if is_coverage_data_file(connection_string):
             return True
         return self.current_test_size != TestSize.SMALL

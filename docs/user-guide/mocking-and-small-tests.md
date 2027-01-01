@@ -195,6 +195,12 @@ Understanding the architecture helps explain why this works:
 └─────────────────────────────────────────────────────────────────┘
 ```
 
+## Patching a Guarded Function Yourself
+
+You can patch a guarded function such as `subprocess.Popen` or `pathlib.Path.mkdir` with `monkeypatch` or `mocker`, also from a module- or session-scoped fixture. Your mock stays in place for as long as your fixture keeps it.
+
+`monkeypatch` and `mocker` undo during teardown, after the plugin has stopped blocking, so they can put the plugin's wrapper back. The plugin removes it after each test's teardown. A wrapper reached before then, for example by fixture teardown code, calls the real function without reporting a violation, and so does a reference your test kept. During a later test that is guarded, a kept reference is checked under that test's rules.
+
 ## Best Practices
 
 ### 1. Choose the Right Mocking Library

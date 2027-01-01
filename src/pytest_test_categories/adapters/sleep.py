@@ -47,7 +47,10 @@ from pydantic import (
 
 from pytest_test_categories.adapters.patching import Patches
 from pytest_test_categories.exceptions import SleepViolationError
-from pytest_test_categories.ports.network import EnforcementMode
+from pytest_test_categories.ports.network import (
+    BlockerState,
+    EnforcementMode,
+)
 from pytest_test_categories.ports.sleep import SleepBlockerPort
 from pytest_test_categories.types import TestSize
 
@@ -133,7 +136,7 @@ class SleepPatchingBlocker(SleepBlockerPort):
             True if the sleep is allowed, False if it should be blocked.
 
         """
-        return self.current_test_size != TestSize.SMALL
+        return self.state != BlockerState.ACTIVE or self.current_test_size != TestSize.SMALL
 
     def _do_on_violation(
         self,
@@ -229,11 +232,12 @@ class SleepPatchingBlocker(SleepBlockerPort):
         """
         blocker = self
 
-        async def patched_sleep(delay: float) -> None:
+        async def patched_sleep(delay: float, result: object = None) -> object:
             """Check sleep permissions before delegating to actual sleep.
 
             Args:
                 delay: The sleep duration in seconds.
+                result: Returned once the sleep is over, as asyncio.sleep does.
 
             Raises:
                 SleepViolationError: If sleep is not allowed
@@ -243,6 +247,6 @@ class SleepPatchingBlocker(SleepBlockerPort):
             if not blocker._do_check_sleep_allowed('asyncio.sleep', delay):  # noqa: SLF001
                 blocker._do_on_violation('asyncio.sleep', delay, blocker.current_test_nodeid)  # noqa: SLF001
 
-            await original_sleep(delay)
+            return await original_sleep(delay, result)
 
         return patched_sleep

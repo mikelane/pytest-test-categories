@@ -246,3 +246,54 @@ class DescribeScopedPatches:
 
         assert result.ret == 0
         result.stderr.no_fnmatch_line('*FilesystemAccessViolationError*')
+
+
+KEPT_REFERENCES_TEST = """
+import pathlib
+import shutil
+import subprocess
+import sys
+import time
+import pytest
+
+KEPT = {}
+
+
+@pytest.fixture
+def cleanup(tmp_path):
+    target = tmp_path / 'made-in-teardown'
+    yield
+    pathlib.Path.mkdir(target)
+    shutil.rmtree(target)
+    subprocess.run([sys.executable, '-c', ''], check=True)
+    time.sleep(0)
+
+
+@pytest.mark.small
+def test_keeps_references(cleanup, monkeypatch):
+    KEPT['mkdir'] = pathlib.Path.mkdir
+    KEPT['sleep'] = time.sleep
+    monkeypatch.setattr(pathlib.Path, 'mkdir', lambda *args, **kwargs: None)
+    monkeypatch.setattr(shutil, 'rmtree', lambda *args, **kwargs: None)
+    monkeypatch.setattr(subprocess, 'run', lambda *args, **kwargs: None)
+    monkeypatch.setattr(time, 'sleep', lambda *args: None)
+
+
+def test_uses_the_references(tmp_path):
+    KEPT['mkdir'](tmp_path / 'made-later')
+    KEPT['sleep'](0)
+
+    assert (tmp_path / 'made-later').is_dir()
+"""
+
+
+@pytest.mark.medium
+class DescribeAWrapperReachedAfterItsTest:
+    def it_records_no_violation_in_teardown_or_through_a_kept_reference(self, pytester: pytest.Pytester) -> None:
+        pytester.makepyfile(test_kept=KEPT_REFERENCES_TEST)
+
+        result = pytester.runpytest_subprocess('--test-categories-enforcement=warn', '-p', 'no:randomly')
+
+        result.assert_outcomes(passed=2)
+        result.stdout.no_fnmatch_line('*Hermeticity Violation*')
+        result.stdout.no_fnmatch_line('*[TC00*')
