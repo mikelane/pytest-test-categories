@@ -434,3 +434,34 @@ class DescribeADeletedGuardedFunction:
         result = pytester.runpytest_subprocess('--test-categories-enforcement=strict', '-p', 'no:randomly')
 
         result.assert_outcomes(passed=2)
+
+
+@pytest.mark.medium
+class DescribeAParametrizedPatchUndoneInSetup:
+    def it_is_restored_before_the_next_body(self, pytester: pytest.Pytester) -> None:
+        pytester.makepyfile(
+            test_case="""
+            import shutil
+            import pytest
+
+            REAL_RMTREE = shutil.rmtree
+
+            @pytest.fixture(scope='module')
+            def parametrized_patch(request):
+                with pytest.MonkeyPatch.context() as patch:
+                    yield patch
+
+            @pytest.mark.small
+            @pytest.mark.parametrize('parametrized_patch', [1], indirect=True)
+            def test_patches(parametrized_patch):
+                parametrized_patch.setattr(shutil, 'rmtree', shutil.rmtree)
+
+            @pytest.mark.parametrize('parametrized_patch', [2], indirect=True)
+            def test_next(parametrized_patch):
+                assert shutil.rmtree is REAL_RMTREE
+            """
+        )
+
+        result = pytester.runpytest_subprocess('--test-categories-enforcement=strict', '-p', 'no:randomly')
+
+        result.assert_outcomes(passed=2)

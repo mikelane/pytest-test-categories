@@ -409,6 +409,9 @@ def pytest_runtest_call(item: pytest.Item) -> Generator[None, None, None]:  # no
         Control to pytest to run the test.
 
     """
+    # Setup has run, so a fixture torn down there may have put a wrapper back
+    restore_leftovers()
+
     enforcement_mode = _get_enforcement_mode(item.config)
 
     if enforcement_mode == EnforcementMode.OFF:
