@@ -368,10 +368,12 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None) -> 
         yield  # Let the test run
     finally:
         # Ensure timer is always stopped, even if test fails
-        if timer.state == TimerState.RUNNING:
-            timer.stop()
-        # Teardown has run, so a test's monkeypatch or mocker may have put a wrapper back
-        restore_leftovers()
+        try:
+            if timer.state == TimerState.RUNNING:
+                timer.stop()
+        finally:
+            # Teardown has run, so a test's monkeypatch or mocker may have put a wrapper back
+            restore_leftovers()
 
 
 @pytest.hookimpl(hookwrapper=True)
