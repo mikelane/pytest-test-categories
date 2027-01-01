@@ -81,6 +81,9 @@ def replacement() -> None:
 
 @pytest.mark.small
 class DescribePatchableOriginal:
+    def it_offers_nothing_to_wrap_for_a_deleted_function(self) -> None:
+        assert patchable_original(None, original) is None
+
     def it_offers_the_real_function(self) -> None:
         assert patchable_original(original, real=original) is original
 
