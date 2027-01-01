@@ -297,3 +297,38 @@ class DescribeAWrapperReachedAfterItsTest:
         result.assert_outcomes(passed=2)
         result.stdout.no_fnmatch_line('*Hermeticity Violation*')
         result.stdout.no_fnmatch_line('*[TC00*')
+
+
+@pytest.mark.medium
+class DescribeAnAlreadyMockedAsyncioSleep:
+    @pytest.mark.parametrize(
+        'mock',
+        [
+            pytest.param('monkeypatch.setattr(asyncio, "sleep", one_argument_sleep)', id='one-argument-fake'),
+            pytest.param('mocker.patch("asyncio.sleep")', id='async-mock'),
+        ],
+    )
+    def it_is_called_the_way_the_code_called_it(self, pytester: pytest.Pytester, mock: str) -> None:
+        pytester.makepyfile(
+            test_case=f"""
+            import asyncio
+            import pytest
+
+            async def one_argument_sleep(delay):
+                pass
+
+            @pytest.fixture
+            def no_sleep(monkeypatch, mocker):
+                return {mock}
+
+            @pytest.mark.small
+            def test_backoff(no_sleep):
+                asyncio.run(asyncio.sleep(1))
+                if no_sleep is not None:
+                    no_sleep.assert_awaited_once_with(1)
+            """
+        )
+
+        result = pytester.runpytest_subprocess('--test-categories-enforcement=warn')
+
+        result.assert_outcomes(passed=1)

@@ -232,21 +232,25 @@ class SleepPatchingBlocker(SleepBlockerPort):
         """
         blocker = self
 
-        async def patched_sleep(delay: float, result: object = None) -> object:
+        async def patched_sleep(*args: Any, **kwargs: Any) -> Any:  # noqa: ANN401
             """Check sleep permissions before delegating to actual sleep.
 
+            The original is called exactly as this was, because it may be a
+            fake that takes fewer arguments than asyncio.sleep does.
+
             Args:
-                delay: The sleep duration in seconds.
-                result: Returned once the sleep is over, as asyncio.sleep does.
+                *args: The arguments for asyncio.sleep, the delay first.
+                **kwargs: The keyword arguments for asyncio.sleep.
 
             Raises:
                 SleepViolationError: If sleep is not allowed
                     and enforcement mode is STRICT.
 
             """
+            delay = args[0] if args else kwargs.get('delay', 0)
             if not blocker._do_check_sleep_allowed('asyncio.sleep', delay):  # noqa: SLF001
                 blocker._do_on_violation('asyncio.sleep', delay, blocker.current_test_nodeid)  # noqa: SLF001
 
-            return await original_sleep(delay, result)
+            return await original_sleep(*args, **kwargs)
 
         return patched_sleep
