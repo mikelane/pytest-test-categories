@@ -302,20 +302,26 @@ class DescribeAWrapperReachedAfterItsTest:
 @pytest.mark.medium
 class DescribeAnAlreadyMockedAsyncioSleep:
     @pytest.mark.parametrize(
-        'mock',
+        ('mock', 'check'),
         [
-            pytest.param('monkeypatch.setattr(asyncio, "sleep", one_argument_sleep)', id='one-argument-fake'),
-            pytest.param('mocker.patch("asyncio.sleep")', id='async-mock'),
+            pytest.param(
+                'monkeypatch.setattr(asyncio, "sleep", one_argument_sleep)',
+                'assert delays == [1]',
+                id='one-argument-fake',
+            ),
+            pytest.param('mocker.patch("asyncio.sleep")', 'no_sleep.assert_awaited_once_with(1)', id='async-mock'),
         ],
     )
-    def it_is_called_the_way_the_code_called_it(self, pytester: pytest.Pytester, mock: str) -> None:
+    def it_is_called_the_way_the_code_called_it(self, pytester: pytest.Pytester, mock: str, check: str) -> None:
         pytester.makepyfile(
             test_case=f"""
             import asyncio
             import pytest
 
+            delays = []
+
             async def one_argument_sleep(delay):
-                pass
+                delays.append(delay)
 
             @pytest.fixture
             def no_sleep(monkeypatch, mocker):
@@ -324,8 +330,7 @@ class DescribeAnAlreadyMockedAsyncioSleep:
             @pytest.mark.small
             def test_backoff(no_sleep):
                 asyncio.run(asyncio.sleep(1))
-                if no_sleep is not None:
-                    no_sleep.assert_awaited_once_with(1)
+                {check}
             """
         )
 
@@ -401,16 +406,19 @@ class DescribeAStubThatAnswersEveryAttribute:
 @pytest.mark.medium
 class DescribeADeletedGuardedFunction:
     @pytest.mark.parametrize(
-        ('module', 'name'),
+        ('module', 'holder', 'name'),
         [
-            ('time', 'sleep'),
-            ('subprocess', 'run'),
-            ('socket', 'getaddrinfo'),
-            ('threading', 'Thread'),
-            ('os', 'execv'),
+            ('time', 'time', 'sleep'),
+            ('subprocess', 'subprocess', 'run'),
+            ('socket', 'socket', 'getaddrinfo'),
+            ('threading', 'threading', 'Thread'),
+            ('os', 'os', 'execv'),
+            ('multiprocessing.process', 'multiprocessing.process.BaseProcess', 'start'),
         ],
     )
-    def it_does_not_stop_the_next_small_test(self, pytester: pytest.Pytester, module: str, name: str) -> None:
+    def it_does_not_stop_the_next_small_test(
+        self, pytester: pytest.Pytester, module: str, holder: str, name: str
+    ) -> None:
         pytester.makepyfile(
             test_case=f"""
             import {module}
@@ -423,7 +431,7 @@ class DescribeADeletedGuardedFunction:
 
             @pytest.mark.small
             def test_deletes(patch):
-                patch.delattr({module}, '{name}')
+                patch.delattr({holder}, '{name}')
 
             @pytest.mark.small
             def test_next():

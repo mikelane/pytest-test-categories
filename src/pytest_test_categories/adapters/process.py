@@ -226,7 +226,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
         self._patch_os_process_functions()
 
     def _patch_process_start(self) -> None:
-        original = patchable_original(BaseProcess.start, REAL_PROCESS_START)
+        original = patchable_original(getattr(BaseProcess, 'start', None), REAL_PROCESS_START)
         if original is not None:
             guarded = self.current_test_size == TestSize.SMALL
             create = self._create_patched_process_start if guarded else leave_unguarded
