@@ -21,6 +21,7 @@ import weakref
 from typing import (
     TYPE_CHECKING,
     Any,
+    NamedTuple,
     Protocol,
 )
 
@@ -46,13 +47,19 @@ class _WrapperOwner(Protocol):
         """Whether the owner is active."""
 
 
+class _WrapperRecord(NamedTuple):
+    wrapper: Callable[..., Any]
+    original: Callable[..., Any]
+    owner: _WrapperOwner
+
+
 def mark_wrapper(
     wrapper: Callable[..., Any],
     original: Callable[..., Any],
     owner: _WrapperOwner,
 ) -> Callable[..., Any]:
     """Record what a patching wrapper wraps, and which blocker or monitor installed it."""
-    setattr(wrapper, _WRAPPED_BY, (wrapper, original, owner))
+    setattr(wrapper, _WRAPPED_BY, _WrapperRecord(wrapper, original, owner))
     return wrapper
 
 
@@ -168,6 +175,8 @@ def _wrapper_record(function: Callable[..., Any]) -> tuple[Callable[..., Any], _
     is not mistaken for it.
 
     """
-    record: tuple[Any, Any, Any] = getattr(function, _WRAPPED_BY, (None, None, None))
-    wrapper, original, owner = record
-    return (original, owner) if wrapper is function else None
+    record = getattr(function, _WRAPPED_BY, None)
+    # An object such as a stub can answer to any attribute name, so check what came back
+    if isinstance(record, _WrapperRecord) and record.wrapper is function:
+        return record.original, record.owner
+    return None

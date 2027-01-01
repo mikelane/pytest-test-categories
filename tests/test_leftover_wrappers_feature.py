@@ -357,3 +357,42 @@ class DescribeShortLivedHolders:
         result = pytester.runpytest_subprocess('--test-categories-enforcement=strict', '-p', 'no:randomly')
 
         result.assert_outcomes(passed=6)
+
+
+@pytest.mark.medium
+class DescribeAStubThatAnswersEveryAttribute:
+    def it_is_not_mistaken_for_a_wrapper(self, pytester: pytest.Pytester) -> None:
+        pytester.makepyfile(
+            test_case="""
+            import time
+            import pytest
+
+            class Stub:
+                def __getattr__(self, name):
+                    return lambda *args, **kwargs: None
+
+                def __call__(self, *args):
+                    return None
+
+            @pytest.fixture(scope='module')
+            def stub():
+                with pytest.MonkeyPatch.context() as patch:
+                    patch.setattr(time, 'sleep', Stub())
+                    yield
+
+            @pytest.mark.small
+            def test_first():
+                pass
+
+            def test_second(stub):
+                pass
+
+            @pytest.mark.small
+            def test_third(stub):
+                pass
+            """
+        )
+
+        result = pytester.runpytest_subprocess('--test-categories-enforcement=strict', '-p', 'no:randomly')
+
+        result.assert_outcomes(passed=3)

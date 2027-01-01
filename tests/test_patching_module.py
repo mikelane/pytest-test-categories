@@ -34,6 +34,15 @@ INACTIVE = Owner(BlockerState.INACTIVE)
 ACTIVE = Owner(BlockerState.ACTIVE)
 
 
+class AnswersEverything:
+    def __getattr__(self, name: str) -> object:
+        """Answer any attribute with a function, as some stubs do."""
+        return lambda: None
+
+    def __call__(self) -> None:
+        pass
+
+
 def original() -> None:
     pass
 
@@ -53,6 +62,11 @@ class DescribeUnwrapLeftover:
         wrapper = mark_wrapper(lambda: None, original, ACTIVE)
 
         assert unwrap_leftover(wrapper) is wrapper
+
+    def it_keeps_an_object_that_answers_every_attribute(self) -> None:
+        stub = AnswersEverything()
+
+        assert unwrap_leftover(stub) is stub
 
     def it_keeps_a_decorator_that_copied_the_attributes_of_a_wrapper(self) -> None:
         wrapper = mark_wrapper(lambda: None, original, INACTIVE)
