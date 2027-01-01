@@ -197,7 +197,28 @@ Understanding the architecture helps explain why this works:
 
 ## Patching a Guarded Function Yourself
 
-You can patch a guarded function such as `subprocess.Popen` or `pathlib.Path.mkdir` with `monkeypatch` or `mocker`, also from a module- or session-scoped fixture. Your mock stays in place for as long as your fixture keeps it.
+A patch you make with `monkeypatch` or `mocker` **inside the test body** replaces the plugin's wrapper, so your mock is what gets called. This works for any guarded function.
+
+A patch that is already in place when the test body starts (made by a fixture, or still held by a module- or session-scoped one) depends on the function:
+
+| Already mocked before the test body | In a small test |
+|---|---|
+| `socket.gethostbyname`, `gethostbyname_ex`, `getaddrinfo`, `gethostbyaddr`, `getnameinfo`, `os.exec*`, `os.spawn*`, `BaseProcess.start`, `threading.Thread`, `ProcessPoolExecutor`, `ThreadPoolExecutor.__init__` | Left alone: your mock is called |
+| `pathlib.Path` methods, the guarded `os` and `shutil` file functions, `subprocess.run`, `call`, `check_call`, `check_output`, `os.system`, `os.popen`, `time.sleep`, `asyncio.sleep`, `sqlite3.connect`, `psycopg2.connect`, `psycopg.connect`, `pymysql.connect`, `sqlalchemy.create_engine` | Still guarded: calling it is a violation and your mock is not reached |
+| `builtins.open` | Your mock is called, but **all** filesystem blocking is off for that test, including `pathlib`, `os` and `shutil` |
+| `subprocess.Popen`, `socket.socket`, `pymongo.MongoClient`, `redis.Redis`, `redis.StrictRedis` | Replaced with a `MagicMock` (the `mocker.patch` default): the call does not reach your mock, returns an unrelated mock and reports nothing. Replaced with a class of your own, `Popen` and `socket.socket` are still guarded |
+
+So where a function is still guarded, patch it in the test body:
+
+```python
+@pytest.mark.small
+def test_retries(mocker):
+    sleep = mocker.patch('time.sleep')
+    retry_twice()
+    assert sleep.call_count == 2
+```
+
+Your mock is not removed when blocking ends: a module- or session-scoped patch lasts as long as its fixture.
 
 `monkeypatch` and `mocker` undo during teardown, after the plugin has stopped blocking, so they can put the plugin's wrapper back. The plugin removes it after each test's teardown. A wrapper reached before then, for example by fixture teardown code, calls the real function without reporting a violation, and so does a reference your test kept. During a later test that is guarded, a kept reference is checked under that test's rules.
 

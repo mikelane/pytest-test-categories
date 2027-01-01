@@ -47,6 +47,7 @@ from pydantic import (
 
 from pytest_test_categories.adapters.patching import (
     Patches,
+    leave_unguarded,
     patchable_original,
 )
 from pytest_test_categories.ports.network import (
@@ -70,10 +71,6 @@ _REAL_THREAD = threading.Thread
 _REAL_PROCESS_POOL_EXECUTOR = concurrent.futures.ProcessPoolExecutor
 _ThreadPoolExecutor = concurrent.futures.ThreadPoolExecutor
 _REAL_EXECUTOR_INIT = _ThreadPoolExecutor.__init__
-
-
-def _unwrapped(original: Any) -> Any:  # noqa: ANN401
-    return original
 
 
 # Frames in these modules are part of creating a thread, not the code that asked for one
@@ -186,7 +183,7 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
         original = patchable_original(getattr(holder, name), real)
         if original is not None:
             guarded = self.current_test_size == TestSize.SMALL
-            self._patches.install(holder, name, create if guarded else _unwrapped, original)
+            self._patches.install(holder, name, create if guarded else leave_unguarded, original)
 
     def _do_deactivate(self) -> None:
         """Restore the original threading classes."""

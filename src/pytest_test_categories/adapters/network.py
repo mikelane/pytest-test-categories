@@ -48,6 +48,7 @@ from pydantic import (
 
 from pytest_test_categories.adapters.patching import (
     Patches,
+    leave_unguarded,
     patchable_original,
 )
 from pytest_test_categories.exceptions import NetworkAccessViolationError
@@ -184,10 +185,6 @@ def _lookup_target(name: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> 
         return None
 
 
-def _unwrapped(original: Any) -> Any:  # noqa: ANN401
-    return original
-
-
 # Captured at import, before any test can have mocked them
 REAL_LOOKUPS: dict[str, Callable[..., Any]] = {name: getattr(socket, name) for name in _LOOKUP_TARGETS}
 
@@ -254,7 +251,7 @@ class SocketPatchingNetworkBlocker(NetworkBlockerPort):
         for name, real in REAL_LOOKUPS.items():
             original = patchable_original(getattr(socket, name), real)
             if original is not None:
-                create = partial(self._create_patched_lookup, name) if guarded else _unwrapped
+                create = partial(self._create_patched_lookup, name) if guarded else leave_unguarded
                 self._patches.install(socket, name, create, original)
 
     def _create_patched_lookup(self, name: str, original: Callable[..., Any]) -> Callable[..., Any]:

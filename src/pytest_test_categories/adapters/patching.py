@@ -53,6 +53,16 @@ def mark_wrapper(
     return wrapper
 
 
+def leave_unguarded(original: Any) -> Any:  # noqa: ANN401
+    """Pass to Patches.install to put the original back without a wrapper.
+
+    Used where only small tests are guarded. Other sizes get the original, which
+    also clears any wrapper left over from an earlier test.
+
+    """
+    return original
+
+
 class Patches:
     """The attributes one blocker or monitor has replaced."""
 

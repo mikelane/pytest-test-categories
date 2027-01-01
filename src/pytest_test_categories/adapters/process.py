@@ -69,6 +69,7 @@ from pydantic import (
 
 from pytest_test_categories.adapters.patching import (
     Patches,
+    leave_unguarded,
     patchable_original,
 )
 from pytest_test_categories.adapters.worker_replacement import StdlibWorkerReplacement
@@ -143,10 +144,6 @@ def _descriptor_number(file: object) -> int | None:
         return _index(file)
     except TypeError:
         return None
-
-
-def _unwrapped(original: Any) -> Any:  # noqa: ANN401
-    return original
 
 
 # Captured at import, before any test can have mocked them
@@ -232,7 +229,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
         original = patchable_original(BaseProcess.start, REAL_PROCESS_START)
         if original is not None:
             guarded = self.current_test_size == TestSize.SMALL
-            create = self._create_patched_process_start if guarded else _unwrapped
+            create = self._create_patched_process_start if guarded else leave_unguarded
             self._patches.install(BaseProcess, 'start', create, original)
 
     def _patch_os_process_functions(self) -> None:
@@ -242,7 +239,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
         for name, real in REAL_OS_FUNCTIONS.items():
             original = patchable_original(getattr(os, name), real) if hasattr(os, name) else None
             if original is not None:
-                create = partial(self._create_patched_os_process_function, name) if guarded else _unwrapped
+                create = partial(self._create_patched_os_process_function, name) if guarded else leave_unguarded
                 self._patches.install(os, name, create, original)
 
     def _do_deactivate(self) -> None:
