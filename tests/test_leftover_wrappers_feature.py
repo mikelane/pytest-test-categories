@@ -332,3 +332,28 @@ class DescribeAnAlreadyMockedAsyncioSleep:
         result = pytester.runpytest_subprocess('--test-categories-enforcement=warn')
 
         result.assert_outcomes(passed=1)
+
+
+@pytest.mark.medium
+class DescribeShortLivedHolders:
+    def it_releases_each_tests_fake_filesystem(self, pytester: pytest.Pytester) -> None:
+        pytester.makepyfile(
+            test_case="""
+            import gc
+            import pytest
+
+            @pytest.mark.small
+            @pytest.mark.parametrize('number', range(5))
+            def test_uses_a_fake_filesystem(fs, number):
+                pass
+
+            def test_counts_the_survivors():
+                from pyfakefs.fake_filesystem import FakeFilesystem
+                gc.collect()
+                assert sum(type(thing) is FakeFilesystem for thing in gc.get_objects()) <= 1
+            """
+        )
+
+        result = pytester.runpytest_subprocess('--test-categories-enforcement=strict', '-p', 'no:randomly')
+
+        result.assert_outcomes(passed=6)

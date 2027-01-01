@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import functools
-import types
+import gc
+import weakref
 from typing import (
     TYPE_CHECKING,
+    Any,
     NamedTuple,
 )
 
@@ -96,8 +98,8 @@ def make_wrapper(wrapped: object) -> Callable[[], object]:
     return lambda: wrapped
 
 
-def make_holder() -> types.SimpleNamespace:
-    return types.SimpleNamespace(guarded=original)
+def make_holder() -> Any:  # noqa: ANN401
+    return type('Holder', (), {'guarded': staticmethod(original)})
 
 
 @pytest.mark.small
@@ -162,3 +164,16 @@ class DescribeRestoreLeftovers:
         restore_leftovers()
 
         assert not hasattr(holder, 'guarded')
+
+    def it_does_not_keep_a_holder_alive(self) -> None:
+        holder = make_holder()
+        released = weakref.ref(holder)
+        patches = Patches(INACTIVE)
+        patches.install(holder, 'guarded', make_wrapper)
+        patches.restore()
+
+        del holder
+        gc.collect()
+        restore_leftovers()
+
+        assert released() is None

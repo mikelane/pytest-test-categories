@@ -17,6 +17,7 @@ owner active again during the next one and enforces that test's rules.
 
 from __future__ import annotations
 
+import weakref
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -30,9 +31,11 @@ if TYPE_CHECKING:
 
 _WRAPPED_BY = '__test_categories_wrapped_by__'
 
-# Every attribute any blocker or monitor has replaced. The holder is kept, not its
-# name, because pyfakefs rebinds the module globals a later lookup would go through.
-_PATCHED: dict[tuple[int, str], tuple[Any, str]] = {}
+# Every attribute any blocker or monitor has replaced. The holder itself is referred
+# to, not its name, because pyfakefs rebinds the module globals a later lookup would
+# go through. The reference is weak so that a test's fake modules can be freed. A new
+# holder that reuses the id of a freed one replaces its entry.
+_PATCHED: dict[tuple[int, str], weakref.ref[Any]] = {}
 
 
 class _WrapperOwner(Protocol):
@@ -90,7 +93,7 @@ class Patches:
         if wrapper is not original:
             mark_wrapper(wrapper, original, self._owner)
         setattr(holder, name, wrapper)
-        _PATCHED[id(holder), name] = (holder, name)
+        _PATCHED[id(holder), name] = weakref.ref(holder)
         self._installed.append((holder, name, wrapper, original))
 
     def restore(self) -> None:
@@ -112,7 +115,11 @@ def restore_leftovers() -> None:
     The wrapper of an owner that is still active is left in place.
 
     """
-    for holder, name in list(_PATCHED.values()):
+    for key, reference in list(_PATCHED.items()):
+        holder, name = reference(), key[1]
+        if holder is None:
+            del _PATCHED[key]
+            continue
         current = vars(holder).get(name)
         if current is None:
             continue
