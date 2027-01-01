@@ -34,6 +34,7 @@ See Also:
 from __future__ import annotations
 
 import asyncio
+import inspect
 import time
 from typing import (
     TYPE_CHECKING,
@@ -56,6 +57,9 @@ from pytest_test_categories.types import TestSize
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
+
+
+_ASYNCIO_SLEEP_SIGNATURE = inspect.signature(asyncio.sleep)
 
 
 class SleepPatchingBlocker(SleepBlockerPort):
@@ -253,4 +257,7 @@ class SleepPatchingBlocker(SleepBlockerPort):
 
             return await original_sleep(*args, **kwargs)
 
+        # mocker.patch(autospec=True) copies this. Not original_sleep's, which may
+        # be a fake that inspect cannot read
+        patched_sleep.__signature__ = _ASYNCIO_SLEEP_SIGNATURE  # type: ignore[attr-defined]
         return patched_sleep

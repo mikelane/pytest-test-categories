@@ -473,3 +473,35 @@ class DescribeAParametrizedPatchUndoneInSetup:
         result = pytester.runpytest_subprocess('--test-categories-enforcement=strict', '-p', 'no:randomly')
 
         result.assert_outcomes(passed=2)
+
+
+@pytest.mark.medium
+class DescribeAnAutospeccedAsyncioSleep:
+    @pytest.mark.parametrize(
+        'body',
+        [
+            pytest.param(
+                'asyncio.run(asyncio.sleep(1)); sleep.assert_awaited_once_with(delay=1)',
+                id='positional-call-matched-by-keyword',
+            ),
+            pytest.param(
+                'with pytest.raises(TypeError): asyncio.run(asyncio.sleep(1, 2, 3, 4))', id='wrong-call-rejected'
+            ),
+        ],
+    )
+    def it_has_the_signature_of_the_real_function(self, pytester: pytest.Pytester, body: str) -> None:
+        pytester.makepyfile(
+            test_case=f"""
+            import asyncio
+            import pytest
+
+            @pytest.mark.small
+            def test_backoff(mocker):
+                sleep = mocker.patch('asyncio.sleep', autospec=True)
+                {body}
+            """
+        )
+
+        result = pytester.runpytest_subprocess('--test-categories-enforcement=strict')
+
+        result.assert_outcomes(passed=1)
