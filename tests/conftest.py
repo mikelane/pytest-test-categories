@@ -38,6 +38,17 @@ def resolve_bash_executable() -> str | None:
 
 
 @pytest.fixture
+def pytester(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> pytest.Pytester:
+    """Make child pytest processes write UTF-8, which pytester reads their output as.
+
+    Without this a child on Windows writes its locale encoding, and the bullets in
+    violation messages cannot be decoded.
+    """
+    monkeypatch.setenv('PYTHONIOENCODING', 'utf-8')
+    return pytester
+
+
+@pytest.fixture
 def bash_exe() -> str:
     """Fixture that provides the bash executable path, or skips the test if not available.
 

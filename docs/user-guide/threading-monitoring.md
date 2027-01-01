@@ -103,9 +103,9 @@ The following thread creation entry points are monitored:
 
 When a small test creates a thread:
 
-1. The monitor intercepts the Thread/Executor constructor
+1. The monitor intercepts the Thread/Executor constructor (`ThreadPoolExecutor` is also seen when it was imported before the test started)
 2. It checks if the current test is marked as `small`
-3. For small tests, it emits a pytest warning
+3. For small tests, it emits a pytest warning, reported at the line that creates the thread or executor
 4. The thread is **allowed to continue** (not blocked)
 
 ### Warning Format
@@ -145,7 +145,7 @@ pytest --test-categories-enforcement=warn
 
 ## Enforcement Modes
 
-Threading monitoring behaves consistently in WARN mode. Unlike other isolation mechanisms:
+Strict and warn mode both warn when a small test creates a thread. Unlike other isolation mechanisms, strict mode does not fail the test:
 
 | Mode | Behavior |
 |------|----------|
@@ -154,6 +154,8 @@ Threading monitoring behaves consistently in WARN mode. Unlike other isolation m
 | OFF | No monitoring |
 
 Threading monitoring never blocks thread creation, only warns about it.
+
+If your strict suite runs with warnings as errors (`-W error`), these warnings fail the tests that create threads, including threads created inside third-party code. Suppress the warning with the `filterwarnings` example under [Suppress Warning for Known Cases](#6-suppress-warning-for-known-cases), or promote the test to `@pytest.mark.medium`.
 
 ## Common Remediation Strategies
 
@@ -321,7 +323,7 @@ import warnings
 def test_with_expected_threading():
     # Suppress the specific warning
     with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", message="Small test.*uses threading")
+        warnings.filterwarnings("ignore", message="Small test.*uses (threading|concurrent)")
 
         # Code that legitimately uses threading
         from myapp.tasks import run_with_timeout
@@ -458,7 +460,9 @@ def test_scheduled_task(mocker):
 
 ### "ThreadPoolExecutor warning even when mocked"
 
-The warning triggers on class instantiation. Ensure you're patching at the right level:
+The warning triggers on class instantiation. Mocking the class, in the test or in a fixture, replaces the instantiation and so avoids it. A `threading.Thread`, `ProcessPoolExecutor` or `ThreadPoolExecutor.__init__` that has already been replaced when the test starts is left alone and not monitored.
+
+Ensure you're patching at the right level:
 
 ```python
 @pytest.mark.small

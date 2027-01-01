@@ -79,7 +79,7 @@ Python provides multiple ways to spawn processes:
 - `os.exec*` family - Replace current process (execl, execle, execlp, etc.)
 
 **multiprocessing Module**:
-- `multiprocessing.Process` - Spawn new Python interpreter process
+- `multiprocessing.Process`, process pools and managers - Spawn new Python interpreter process
 
 ### Research: Interception Strategy
 
@@ -88,9 +88,9 @@ We can intercept subprocess spawning at multiple levels:
 1. **subprocess.Popen**: Base class - all convenience functions use this
 2. **Convenience functions**: Direct patching of run, call, check_call, check_output
 3. **os functions**: Patch os.system, os.popen
-4. **multiprocessing**: Patch Process.start()
+4. **multiprocessing**: Patch `BaseProcess.start()`, which every context's `Process` class inherits
 
-Note: The `os.spawn*` and `os.exec*` families are rarely used in modern Python code and are not intercepted in the initial implementation. They can be added if needed based on user feedback.
+The `os.spawn*` and `os.exec*` families are intercepted as well. A successful `os.exec*` call replaces the pytest process itself, which silently ends the test run with the new program's exit code ([issue #265](https://github.com/mikelane/pytest-test-categories/issues/265)).
 
 ## Decision
 
@@ -172,7 +172,7 @@ Implements `ProcessBlockerPort` by:
    - `subprocess.Popen` - Intercepts base class
    - `subprocess.run`, `call`, `check_call`, `check_output` - Convenience functions
    - `os.system`, `os.popen` - Legacy OS-level spawning
-   - `multiprocessing.Process` - Python multiprocessing
+   - `multiprocessing.process.BaseProcess.start` - Python multiprocessing
 
 2. **Command Extraction** - Handle various input formats:
    - List/tuple: `['python', 'script.py']` -> command='python', args=('script.py',)
@@ -190,7 +190,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
     This adapter intercepts process spawning by patching:
     - subprocess.Popen and convenience functions
     - os.system, os.popen
-    - multiprocessing.Process
+    - multiprocessing's BaseProcess.start
 
     The patching is reversible - deactivate() restores originals.
 
@@ -278,7 +278,7 @@ Documentation: See docs/architecture/adr-003-process-isolation.md
 
 ### Trade-offs
 
-1. **Incomplete Coverage**: `os.spawn*` and `os.exec*` families not initially intercepted
+1. **Incomplete Coverage**: `os.posix_spawn` and `os.fork` are not intercepted, nor are references taken before activation (`from os import execv`)
 2. **Global Patching**: Subprocess patching affects entire process during test
 3. **Performance Overhead**: Minor overhead from spawn interception (negligible)
 4. **Complexity**: Adds to configuration surface area
@@ -354,16 +354,19 @@ The following entry points are intercepted:
 - `subprocess.check_output` (function wrapper)
 - `os.system` (function wrapper)
 - `os.popen` (function wrapper)
-- `multiprocessing.Process` (class replacement)
+- `multiprocessing.process.BaseProcess.start` (method wrapper), covering `Process` subclasses, every start method, `Pool`, `ProcessPoolExecutor` and `Manager`. Replacing `multiprocessing.Process` with a subclass missed contexts and pools, and the local class could not be pickled by `spawn`
+- `os.spawn*` family (spawnl, spawnle, spawnlp, spawnlpe, spawnv, spawnve, spawnvp, spawnvpe), where the platform provides them (function wrapper)
+- `os.exec*` family (execl, execle, execlp, execlpe, execv, execve, execvp, execvpe) (function wrapper)
 
-### Not Intercepted (Future Work)
+The `os` functions are built on top of one another, so each call is checked once, at the outermost function. A forked child inherits the patches and is passed through, because raising there would unwind it into a second copy of the pytest run.
 
-The following are not intercepted in the initial implementation:
+**Warn mode limitation**: warn mode records the violation and then proceeds, so an `os.exec*` call still replaces the pytest process and the recorded warning is lost with it. Only strict mode keeps the test run alive.
 
-- `os.spawn*` family (spawnl, spawnle, spawnlp, spawnlpe, spawnv, spawnve, spawnvp, spawnvpe)
-- `os.exec*` family (execl, execle, execlp, execlpe, execv, execve, execvp, execvpe)
+### Not Intercepted
 
-These are rarely used in modern Python code. They can be added based on user feedback.
+- `os.posix_spawn`, `os.posix_spawnp` and `os.fork`
+- References taken before activation (`from os import execv`)
+- An `os.exec*`, `os.spawn*` or `BaseProcess.start` that was replaced after the plugin loaded, so that a test's mocks keep working
 
 ### Thread Safety Considerations
 
@@ -388,7 +391,7 @@ No special thread safety measures needed beyond standard pytest-xdist patterns.
 - Actual subprocess interception
 - subprocess.run, call, check_call, check_output blocking
 - os.system, os.popen blocking
-- multiprocessing.Process blocking
+- multiprocessing worker blocking for each start method
 - Function restoration on deactivate
 
 ### End-to-End Tests (Medium, using pytester)

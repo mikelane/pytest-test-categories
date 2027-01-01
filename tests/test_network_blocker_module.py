@@ -13,6 +13,8 @@ This follows the same pattern as the timer module (TestTimer/FakeTimer/WallTimer
 
 from __future__ import annotations
 
+import socket
+
 import pytest
 from icontract import ViolationError
 
@@ -341,8 +343,6 @@ class DescribeSocketPatchingNetworkBlocker:
 
     def it_patches_socket_on_activate(self) -> None:
         """Verify socket.socket is patched when activated."""
-        import socket
-
         original_socket = socket.socket
         blocker = SocketPatchingNetworkBlocker()
 
@@ -358,8 +358,6 @@ class DescribeSocketPatchingNetworkBlocker:
 
     def it_restores_socket_on_deactivate(self) -> None:
         """Verify socket.socket is restored when deactivated."""
-        import socket
-
         original_socket = socket.socket
         blocker = SocketPatchingNetworkBlocker()
 
@@ -370,8 +368,6 @@ class DescribeSocketPatchingNetworkBlocker:
 
     def it_restores_socket_on_reset(self) -> None:
         """Verify socket.socket is restored on reset."""
-        import socket
-
         original_socket = socket.socket
         blocker = SocketPatchingNetworkBlocker()
 
@@ -379,6 +375,37 @@ class DescribeSocketPatchingNetworkBlocker:
         blocker.reset()
 
         assert socket.socket is original_socket
+
+
+@pytest.mark.small
+class DescribeSocketPatchingNetworkBlockerConnectEx:
+    def it_blocks_connect_ex_for_small_tests(self) -> None:
+        blocker = SocketPatchingNetworkBlocker()
+        blocker.activate(TestSize.SMALL, EnforcementMode.STRICT)
+        client = socket.socket()
+
+        with pytest.raises(NetworkAccessViolationError) as exc_info:
+            client.connect_ex(('127.0.0.1', 9))
+
+        client.close()
+        blocker.reset()
+        assert (exc_info.value.host, exc_info.value.port) == ('127.0.0.1', 9)
+
+
+@pytest.mark.medium
+class DescribeSocketPatchingNetworkBlockerAllowedConnectEx:
+    def it_connects_when_the_test_size_allows_it(self) -> None:
+        listener = socket.create_server(('127.0.0.1', 0))
+        blocker = SocketPatchingNetworkBlocker()
+        blocker.activate(TestSize.LARGE, EnforcementMode.STRICT)
+        client = socket.socket()
+
+        result = client.connect_ex(listener.getsockname())
+
+        client.close()
+        blocker.reset()
+        listener.close()
+        assert result == 0
 
 
 @pytest.mark.small

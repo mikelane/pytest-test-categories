@@ -22,11 +22,20 @@ from typing import TYPE_CHECKING
 import pytest
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
+_SIZE_TAGS = frozenset({'small', 'medium', 'large', 'xlarge'})
 
-# NOTE: BDD tests are no longer skipped - enforcement features are now implemented.
-# The hook below was removed after completing issues #213-#221.
+
+def pytest_bdd_apply_tag(tag: str, function: Callable[..., object]) -> bool | None:  # noqa: ARG001
+    """Keep size tags from sizing the scenario itself.
+
+    A size tag describes the test inside the scenario's generated project. Applied
+    to the scenario as well, it puts the harness under this repository's strict
+    enforcement, which blocks the filesystem and network access that pytester needs.
+    """
+    return True if tag in _SIZE_TAGS else None
 
 
 @pytest.fixture

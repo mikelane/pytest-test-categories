@@ -125,7 +125,10 @@ class NetworkAccessViolationError(HermeticityViolationError):
 
     Attributes:
         host: The attempted destination host.
-        port: The attempted destination port.
+        port: The attempted destination port. It is 0 for a lookup without a
+            numeric port.
+        lookup_function: The socket function that attempted a DNS lookup, or
+            None for a connection.
 
     """
 
@@ -135,6 +138,7 @@ class NetworkAccessViolationError(HermeticityViolationError):
         test_nodeid: str,
         host: str,
         port: int,
+        lookup_function: str | None = None,
     ) -> None:
         """Initialize a network access violation error.
 
@@ -143,13 +147,20 @@ class NetworkAccessViolationError(HermeticityViolationError):
             test_nodeid: The pytest node ID of the violating test.
             host: The attempted destination host.
             port: The attempted destination port.
+            lookup_function: The socket function that attempted a DNS lookup,
+                or None for a connection.
 
         """
         self.host = host
         self.port = port
+        self.lookup_function = lookup_function
 
-        remediation = self._get_remediation(test_size)
-        what_happened = f'Attempted network connection to {host}:{port}'
+        remediation = self._get_remediation(test_size, lookup_function)
+        what_happened = (
+            f'Attempted network connection to {host}:{port}'
+            if lookup_function is None
+            else f'Attempted DNS lookup of {host} via socket.{lookup_function}'
+        )
 
         super().__init__(
             test_size=test_size,
@@ -160,8 +171,14 @@ class NetworkAccessViolationError(HermeticityViolationError):
         )
 
     @staticmethod
-    def _get_remediation(test_size: TestSize) -> list[str]:
-        """Get remediation suggestions based on test size."""
+    def _get_remediation(test_size: TestSize, lookup_function: str | None) -> list[str]:
+        """Get remediation suggestions based on test size and what was attempted."""
+        if test_size == TestSize.SMALL and lookup_function is not None:
+            return [
+                f'Mock socket.{lookup_function} using pytest-mock (mocker.patch)',
+                'Use dependency injection to provide a fake resolver or client',
+                'Change test category to @pytest.mark.medium (if name resolution is required)',
+            ]
         if test_size == TestSize.SMALL:
             return [
                 'Mock the network call using responses, httpretty, or respx',
@@ -278,7 +295,9 @@ class SubprocessViolationError(HermeticityViolationError):
 
         args_str = ' '.join(command_args) if command_args else '(no args)'
         remediation = self._get_remediation(test_size, method)
-        what_happened = f'Attempted {method}: {command} {args_str}'
+        # A worker process is named, but its arguments are never inspected
+        attempted = command if method == 'multiprocessing.Process' else f'{command} {args_str}'
+        what_happened = f'Attempted {method}: {attempted}'
 
         super().__init__(
             test_size=test_size,
@@ -292,8 +311,14 @@ class SubprocessViolationError(HermeticityViolationError):
     def _get_remediation(test_size: TestSize, method: str) -> list[str]:
         """Get remediation suggestions based on test size and spawn method."""
         if test_size == TestSize.SMALL:
+            mock_advice = f'Mock {method} using pytest-mock (mocker.patch)'
+            if method == 'multiprocessing.Process':
+                mock_advice = (
+                    'Mock the pool, executor or manager that starts the process, or multiprocessing.Process, '
+                    'using pytest-mock (mocker.patch)'
+                )
             suggestions = [
-                f'Mock {method} using pytest-mock (mocker.patch)',
+                mock_advice,
                 'Use dependency injection to provide a fake command executor',
                 'Test the logic that prepares subprocess arguments, not the spawn itself',
             ]

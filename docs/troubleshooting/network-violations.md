@@ -87,13 +87,13 @@ def test_get_user():
 
 ### 2. DNS Lookups
 
-**Symptom**: Connection to DNS server (port 53) or hostname resolution.
+**Symptom**: A network violation that reports a DNS lookup.
 
 ```
-Attempted connection to: 8.8.8.8:53
+Attempted DNS lookup of example.com via socket.gethostbyname
 ```
 
-**Cause**: Code performs DNS resolution before the connection is blocked:
+**Cause**: Small tests cannot resolve names, including `localhost`. The lookup may be indirect, for example through `socket.getfqdn`. Medium tests can resolve names.
 
 ```python
 import socket

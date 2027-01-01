@@ -162,6 +162,25 @@ class DescribeNetworkAccessViolationError:
         assert 'api.example.com' in str(exc)
         assert '443' in str(exc)
 
+    def it_describes_a_dns_lookup_when_given_the_lookup_function(self) -> None:
+        exc = NetworkAccessViolationError(
+            test_size=TestSize.SMALL,
+            test_nodeid='tests/test_api.py::test_fetch',
+            host='api.example.com',
+            port=0,
+            lookup_function='gethostbyname',
+        )
+
+        assert 'Attempted DNS lookup of api.example.com via socket.gethostbyname' in str(exc)
+        assert 'network connection to' not in str(exc)
+        assert (exc.host, exc.port, exc.lookup_function) == ('api.example.com', 0, 'gethostbyname')
+
+    def it_describes_a_connection_by_default(self) -> None:
+        exc = NetworkAccessViolationError(TestSize.SMALL, 'tests/test_api.py::test_fetch', 'api.example.com', 443)
+
+        assert 'Attempted network connection to api.example.com:443' in str(exc)
+        assert exc.lookup_function is None
+
     def it_includes_remediation_for_small_tests(self) -> None:
         """Verify small test errors include appropriate remediation."""
         exc = NetworkAccessViolationError(

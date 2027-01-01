@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
 from pytest_bdd import (
     given,
     parsers,
@@ -21,12 +22,21 @@ from pytest_bdd import (
 )
 
 if TYPE_CHECKING:
-    from _pytest.pytester import Pytester
+    from collections.abc import Callable
+
+    from _pytest.pytester import (
+        Pytester,
+        RunResult,
+    )
 
     from tests.bdd.step_defs.conftest import EnforcementContext
 
 # Load all enforcement scenarios
 # Using relative paths from this file's location
+# Scenarios run pytester in this process, so whatever their own size patches is what the inner
+# test finds already patched. Only a large test leaves the inner test's network unpatched
+pytestmark = pytest.mark.large
+
 scenarios('enforcement/sleep_enforcement.feature')
 scenarios('enforcement/subprocess_enforcement.feature')
 scenarios('enforcement/threading_enforcement.feature')
@@ -271,11 +281,7 @@ import os
 @pytest.mark.small
 def it_small_test_os_execv():
     # This call should be intercepted and blocked by the plugin
-    try:
-        os.execv('/bin/echo', ['echo', 'test'])
-    except Exception:
-        pass
-    assert True
+    os.execv('/bin/echo', ['echo', 'test'])
 """
 
 
@@ -340,10 +346,11 @@ def create_small_test_multiprocessing(context: EnforcementContext) -> None:
 import pytest
 import multiprocessing
 
+def worker():
+    pass
+
 @pytest.mark.small
 def it_small_test_uses_multiprocessing():
-    def worker():
-        pass
     p = multiprocessing.Process(target=worker)
     p.start()
     p.join()
@@ -429,10 +436,11 @@ def create_large_test_multiprocessing(context: EnforcementContext) -> None:
 import pytest
 import multiprocessing
 
+def worker():
+    pass
+
 @pytest.mark.large
 def it_large_test_uses_multiprocessing():
-    def worker():
-        pass
     p = multiprocessing.Process(target=worker)
     p.start()
     p.join()
@@ -928,6 +936,21 @@ def it_test_filesystem_violation(tmp_path):
 @when('the test suite runs')
 def run_test_suite(context: EnforcementContext, pytester: Pytester) -> None:
     """Execute the test suite with configured enforcement."""
+    _run_configured_suite(context, pytester, pytester.runpytest)
+
+
+@when('the test suite runs in a separate process')
+def run_test_suite_in_subprocess(context: EnforcementContext, pytester: Pytester) -> None:
+    """Execute a suite that would replace this process if enforcement failed."""
+    _run_configured_suite(context, pytester, pytester.runpytest_subprocess)
+
+
+def _run_configured_suite(
+    context: EnforcementContext,
+    pytester: Pytester,
+    run_pytest: Callable[..., RunResult],
+) -> None:
+    """Write the test files and ini, run pytest, and capture the results."""
     # Create test files
     for filename, content in context.test_files.items():
         pytester.makepyfile(**{filename.replace('.py', ''): content})
@@ -955,7 +978,7 @@ def run_test_suite(context: EnforcementContext, pytester: Pytester) -> None:
     pytester.makeini(ini_content)
 
     # Run pytest
-    result = pytester.runpytest(*args)
+    result = run_pytest(*args)
 
     # Capture results
     context.return_code = result.ret
@@ -969,7 +992,7 @@ def run_test_suite(context: EnforcementContext, pytester: Pytester) -> None:
 
 
 @then('the test passes')
-def test_passes(context: EnforcementContext) -> None:
+def assert_passes(context: EnforcementContext) -> None:
     """Assert that the test passed."""
     assert context.passed, (
         f'Expected test to pass but got return code {context.return_code}.\nOutput:\n{context.output}'
@@ -977,14 +1000,14 @@ def test_passes(context: EnforcementContext) -> None:
 
 
 @then('the test fails with a sleep violation error')
-def test_fails_sleep_violation(context: EnforcementContext) -> None:
+def assert_fails_sleep_violation(context: EnforcementContext) -> None:
     """Assert that test failed due to sleep violation."""
     assert context.failed, f'Expected test to fail but it passed.\nOutput:\n{context.output}'
     assert 'sleep' in context.output.lower(), f'Expected sleep violation in output.\nOutput:\n{context.output}'
 
 
 @then('the test fails with a process violation error')
-def test_fails_process_violation(context: EnforcementContext) -> None:
+def assert_fails_process_violation(context: EnforcementContext) -> None:
     """Assert that test failed due to process violation."""
     assert context.failed, f'Expected test to fail but it passed.\nOutput:\n{context.output}'
     assert 'subprocess' in context.output.lower() or 'process' in context.output.lower(), (
@@ -993,7 +1016,7 @@ def test_fails_process_violation(context: EnforcementContext) -> None:
 
 
 @then('the test fails with a filesystem violation error')
-def test_fails_filesystem_violation(context: EnforcementContext) -> None:
+def assert_fails_filesystem_violation(context: EnforcementContext) -> None:
     """Assert that test failed due to filesystem violation."""
     assert context.failed, f'Expected test to fail but it passed.\nOutput:\n{context.output}'
     assert 'filesystem' in context.output.lower(), (
@@ -1002,14 +1025,14 @@ def test_fails_filesystem_violation(context: EnforcementContext) -> None:
 
 
 @then('the test fails with a network violation error')
-def test_fails_network_violation(context: EnforcementContext) -> None:
+def assert_fails_network_violation(context: EnforcementContext) -> None:
     """Assert that test failed due to network violation."""
     assert context.failed, f'Expected test to fail but it passed.\nOutput:\n{context.output}'
     assert 'network' in context.output.lower(), f'Expected network violation in output.\nOutput:\n{context.output}'
 
 
 @then('the test fails with the first violation error')
-def test_fails_first_violation(context: EnforcementContext) -> None:
+def assert_fails_first_violation(context: EnforcementContext) -> None:
     """Assert that test failed (first violation stops execution)."""
     assert context.failed, f'Expected test to fail but it passed.\nOutput:\n{context.output}'
 

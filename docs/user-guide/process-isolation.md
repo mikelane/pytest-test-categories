@@ -93,9 +93,25 @@ The following process spawning entry points are intercepted:
 **os module:**
 - `os.system` - Run command in shell
 - `os.popen` - Open pipe to/from command
+- `os.spawn*` - Spawn a process (`spawnl`, `spawnv` and their variants, where the platform provides them)
+- `os.exec*` - Replace the current process (`execl`, `execv` and their variants)
+
+`execle`, `execve`, `spawnle` and `spawnve` also run a file descriptor on platforms that support it, such as Linux, and those calls are blocked too.
+
+In warn mode an `os.exec*` call is recorded and then proceeds, so it still replaces the pytest process: the run ends there and the recorded warning is lost. Only strict mode keeps the run alive.
 
 **multiprocessing module:**
-- `multiprocessing.Process` - Spawn new Python interpreter process
+- Starting any worker process, in every start method: `multiprocessing.Process` and its subclasses, `multiprocessing.get_context(...).Process`, `multiprocessing.Pool`, `concurrent.futures.ProcessPoolExecutor` and `multiprocessing.Manager`
+
+The check happens when the process starts, so creating a `Process` without starting it is allowed. The violation names the worker, which for a pool, executor or manager is an internal function, so mock the pool, executor or manager that your code creates. Strict suites that use process pools in small tests may see new failures. In warn mode, a small test that starts a worker can also be reported as a filesystem violation, caused by `multiprocessing`'s own setup.
+
+A `multiprocessing.Pool` or `ProcessPoolExecutor` that already exists when the test body starts, for example one created by a fixture, may have its workers replaced (`maxtasksperchild`, `max_tasks_per_child`) when the pool does that from a thread of its own. There a violation could not fail the test and would leave the pool hanging at shutdown, so neither the process start nor the pipe writes it needs are reported.
+
+This does not cover a worker that the test body starts itself. `ProcessPoolExecutor.submit()` starts a worker, from the calling thread, when the executor has fewer than `max_workers` and knows of none that is idle, even if the executor was created by a fixture. That start is blocked. With `max_tasks_per_child`, whether `submit()` in the test body or the executor's own thread starts the replacement depends on timing, so the same test can pass on one run and fail on the next. To make such a test reliable:
+
+- submit the work in the fixture and only wait for the results in the test, or
+- drop `max_tasks_per_child`, use `max_workers=1` and have the fixture wait for one task, so that the only worker exists before the test body, or
+- mark the test `@pytest.mark.medium`.
 
 ### Spawn Interception
 
@@ -342,6 +358,8 @@ def test_legacy_command(mocker):
     mock_system.assert_called_once()
 ```
 
+Mocking an `os.exec*` or `os.spawn*` function or a process's `start` method works, both in the test and in a fixture. If a function has already been replaced when the test starts, for example by a fixture's mock, a `conftest.py` patch or another library, it is left alone and calls to it are not checked.
+
 ### 7. Mock multiprocessing.Process
 
 For code using multiprocessing:
@@ -464,7 +482,7 @@ mocker.patch("myapp.commands.subprocess.run")
 mocker.patch.object(myapp.commands, "subprocess")
 ```
 
-### "Test passes but warns about multiprocessing"
+### "A library fails with a subprocess violation through multiprocessing"
 
 Some libraries use multiprocessing internally:
 - `concurrent.futures.ProcessPoolExecutor`

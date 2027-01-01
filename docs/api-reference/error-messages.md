@@ -28,7 +28,15 @@ These errors occur when tests violate resource isolation rules based on their si
 
 **Exception:** `NetworkAccessViolationError`
 
-**When it occurs:** A small test attempts to make a network connection, or a medium test attempts to connect to a non-localhost address.
+**When it occurs:** A small test attempts to make a network connection or a DNS lookup, or a medium test attempts to connect to a non-localhost address.
+
+For a DNS lookup, the "What happened" line names the host and the `socket` function instead of a port:
+
+```
+Attempted DNS lookup of api.example.com via socket.gethostbyname
+```
+
+The first suggestion for a lookup is to mock that function, for example `Mock socket.gethostbyname using pytest-mock (mocker.patch)`.
 
 **Example output:**
 
@@ -142,13 +150,27 @@ See: https://pytest-test-categories.readthedocs.io/en/latest/errors/process-isol
 ======================================================================
 ```
 
+A `multiprocessing` worker start names the worker without listing arguments, and advises mocking
+whatever starts it. These lines differ from the output above:
+
+```
+What happened:
+  Attempted multiprocessing.Process: resize
+
+To fix this (choose one):
+  • Mock the pool, executor or manager that starts the process, or multiprocessing.Process, using pytest-mock (mocker.patch)
+```
+
 **Blocked Methods:**
 
 - `subprocess.run`
 - `subprocess.Popen`
 - `subprocess.call`
 - `subprocess.check_output`
+- `os.system`
 - `os.popen`
+- `os.exec*` and `os.spawn*`
+- `multiprocessing` worker starts: `Process`, `Pool`, `ProcessPoolExecutor` and `Manager`
 
 **Remediation:**
 

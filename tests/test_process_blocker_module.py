@@ -20,10 +20,12 @@ from __future__ import annotations
 import multiprocessing
 import os
 import subprocess
+from multiprocessing.process import BaseProcess
 
 import pytest
 from icontract import ViolationError
 
+from pytest_test_categories.adapters import process as process_adapter
 from pytest_test_categories.adapters.fake_process import FakeProcessBlocker
 from pytest_test_categories.adapters.process import SubprocessPatchingBlocker
 from pytest_test_categories.exceptions import SubprocessViolationError
@@ -429,18 +431,18 @@ class DescribeSubprocessPatchingBlocker:
 
         assert os.popen is original_os_popen
 
-    def it_patches_multiprocessing_process_on_activate(self) -> None:
-        """Verify multiprocessing.Process is patched when activated."""
-        original_mp_process = multiprocessing.Process
+    def it_patches_multiprocessing_process_start_on_activate(self) -> None:
+        """Verify every process class is intercepted through BaseProcess.start."""
+        original_start = BaseProcess.start
         blocker = SubprocessPatchingBlocker()
 
         blocker.activate(TestSize.SMALL, EnforcementMode.STRICT)
 
-        assert multiprocessing.Process is not original_mp_process
+        assert BaseProcess.start is not original_start
 
         blocker.deactivate()
 
-        assert multiprocessing.Process is original_mp_process
+        assert BaseProcess.start is original_start
 
     def it_restores_all_functions_on_reset(self) -> None:
         """Verify all patched functions are restored on reset."""
@@ -739,7 +741,13 @@ class DescribeSubprocessPatchingBlockerBlocking:
 
     def it_blocks_multiprocessing_process_for_small_tests(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Verify patched multiprocessing.Process.start raises SubprocessViolationError for small tests."""
-        original_process = multiprocessing.Process
+
+        # Stub the original start so that nothing can spawn
+        def stub_start(_process: BaseProcess) -> None:
+            pass
+
+        monkeypatch.setattr(BaseProcess, 'start', stub_start)
+        monkeypatch.setattr(process_adapter, 'REAL_PROCESS_START', stub_start)
         blocker = SubprocessPatchingBlocker()
         blocker.activate(TestSize.SMALL, EnforcementMode.STRICT)
 
@@ -749,10 +757,6 @@ class DescribeSubprocessPatchingBlockerBlocking:
                 pass
 
             proc = multiprocessing.Process(target=dummy_target)
-
-            # Mock the original start method so we don't actually spawn
-            # The violation should happen before super().start() is called
-            monkeypatch.setattr(original_process, 'start', lambda self: None)  # noqa: ARG005
 
             with pytest.raises(SubprocessViolationError) as exc_info:
                 proc.start()
@@ -862,9 +866,13 @@ class DescribeSubprocessPatchingBlockerIntegration:
         We mock the actual process start to avoid macOS spawn/pickling issues while
         still testing the blocking logic path for MEDIUM tests.
         """
-        # Store references to original classes before patching
-        original_process = multiprocessing.Process
+        start_called = []
 
+        def stub_start(_process: BaseProcess) -> None:
+            start_called.append(True)
+
+        monkeypatch.setattr(BaseProcess, 'start', stub_start)
+        monkeypatch.setattr(process_adapter, 'REAL_PROCESS_START', stub_start)
         blocker = SubprocessPatchingBlocker()
         blocker.activate(TestSize.MEDIUM, EnforcementMode.STRICT)
 
@@ -873,24 +881,10 @@ class DescribeSubprocessPatchingBlockerIntegration:
             def dummy_target() -> None:
                 pass
 
-            # Create a process using the patched BlockingProcess
             proc = multiprocessing.Process(target=dummy_target)
 
-            # Track whether super().start() was called
-            start_called = []
-
-            def mock_start(self: multiprocessing.Process) -> None:  # noqa: ARG001
-                start_called.append(True)
-
-            # Mock the original Process's start method to avoid pickling
-            # The BlockingProcess.start() calls super().start() which we mock
-            monkeypatch.setattr(original_process, 'start', mock_start)
-
-            # Call start - this should go through BlockingProcess.start(), check permissions,
-            # and then call super().start() (which is now mocked)
             proc.start()
 
-            # Verify super().start() was called (meaning blocking logic allowed it)
             assert len(start_called) == 1
         finally:
             blocker.deactivate()
