@@ -20,8 +20,8 @@ if TYPE_CHECKING:
 @pytest.mark.small
 class DescribeRuntestProtocol:
     def it_restores_leftovers_when_stopping_the_timer_raises(self, mocker: MockerFixture) -> None:
-        item = mocker.Mock(nodeid='test_case.py::test_case')
-        timer = mocker.Mock(state=TimerState.RUNNING)
+        item = mocker.Mock(spec=pytest.Item, config=mocker.Mock(spec=pytest.Config), nodeid='test_case.py::test_case')
+        timer = mocker.Mock(spec=FakeTimer, state=TimerState.RUNNING)
         timer.stop.side_effect = RuntimeError('broken timer')
         state = PluginState(timer_factory=FakeTimer)
         state.timers[item.nodeid] = timer
