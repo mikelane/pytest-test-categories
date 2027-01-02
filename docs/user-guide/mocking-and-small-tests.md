@@ -222,6 +222,8 @@ Your mock is not removed when blocking ends: a module- or session-scoped patch l
 
 `monkeypatch` and `mocker` undo during teardown, after the plugin has stopped blocking, so they can put the plugin's wrapper back. The plugin removes it before each test body and after each test's teardown. A wrapper reached before then, for example by fixture teardown code, calls the real function without reporting a violation, and so does a reference your test kept. During a later test that is guarded, a kept reference is checked under that test's rules.
 
+A library that has been replaced in `sys.modules` by something other than a plain module, such as a fake object or a `MagicMock`, is treated differently, because looking into it would run its own code. When blocking ends, the plugin puts the earlier function back there even over your mock. A wrapper that `monkeypatch` or `mocker` puts back on it afterwards is not removed; it calls the real function.
+
 ## Best Practices
 
 ### 1. Choose the Right Mocking Library

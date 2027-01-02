@@ -80,8 +80,39 @@ class SlotsHolder:
         self.guarded = original
 
 
-class WeakSlotsHolder(SlotsHolder):
-    __slots__ = ('__weakref__',)
+class StrictStandIn(SlotsHolder):
+    def __getattr__(self, name: str) -> object:
+        """Fail on any missing attribute, including __dict__."""
+        msg = f'unexpected use of {name}'
+        raise AssertionError(msg)
+
+
+class StandIn:
+    """Something in place of a module, which is neither a module nor a class."""
+
+    def __init__(self) -> None:
+        """Hold the function a test patches."""
+        self.guarded = original
+
+
+def make_module() -> Any:  # noqa: ANN401
+    module = types.ModuleType('library')
+    module.__dict__['guarded'] = original
+    return module
+
+
+class ReadOnlyClass(type):
+    def __setattr__(cls, name: str, value: object) -> None:
+        """Reject every new attribute."""
+        msg = 'read-only class'
+        raise AttributeError(msg)
+
+
+class DictOnly:
+    __slots__ = ('__dict__',)
+
+    def __call__(self) -> None:
+        pass
 
 
 def original() -> None:
@@ -123,6 +154,20 @@ class DescribeUnwrapLeftover:
         wrapper = mark_wrapper(mocker.MagicMock(), original, INACTIVE)
 
         assert unwrap_leftover(wrapper) is original
+
+    def it_leaves_a_wrapper_that_rejects_new_attributes_unmarked(self) -> None:
+        wrapper = ReadOnlyClass('Wrapper', (), {})
+
+        marked = mark_wrapper(wrapper, original, INACTIVE)
+
+        assert (marked, unwrap_leftover(wrapper)) == (wrapper, wrapper)
+
+    def it_leaves_a_wrapper_that_cannot_be_weakly_referenced_unmarked(self) -> None:
+        wrapper = DictOnly()
+
+        marked = mark_wrapper(wrapper, original, INACTIVE)
+
+        assert (marked, unwrap_leftover(wrapper)) == (wrapper, wrapper)
 
     def it_recognises_a_class_wrapper(self) -> None:
         wrapper = mark_wrapper(type('Wrapper', (), {}), original, INACTIVE)
@@ -240,8 +285,8 @@ class DescribePatches:
 
         assert not hasattr(holder, 'guarded')
 
-    def it_restores_a_holder_without_a_dict(self) -> None:
-        holder = SlotsHolder()
+    def it_restores_a_stand_in_without_asking_for_its_namespace(self) -> None:
+        holder = StrictStandIn()
         patches = Patches(INACTIVE)
         patches.install(holder, 'guarded', make_wrapper)
 
@@ -249,11 +294,31 @@ class DescribePatches:
 
         assert holder.guarded is original
 
+    def it_overwrites_a_replacement_on_a_stand_in(self) -> None:
+        holder = StandIn()
+        patches = Patches(ACTIVE)
+        patches.install(holder, 'guarded', make_wrapper)
+        holder.guarded = replacement
+
+        patches.restore()
+
+        assert holder.guarded is original
+
+    def it_leaves_a_replacement_on_a_module(self) -> None:
+        holder = make_module()
+        patches = Patches(ACTIVE)
+        patches.install(holder, 'guarded', make_wrapper)
+        holder.guarded = replacement
+
+        patches.restore()
+
+        assert holder.guarded is replacement
+
 
 @pytest.mark.small
 class DescribeRestoreLeftovers:
-    def it_repairs_a_recorded_holder_without_a_dict(self) -> None:
-        holder = WeakSlotsHolder()
+    def it_does_not_sweep_a_stand_in(self) -> None:
+        holder = StandIn()
         patches = Patches(INACTIVE)
         patches.install(holder, 'guarded', make_wrapper)
         leftover = holder.guarded
@@ -262,14 +327,16 @@ class DescribeRestoreLeftovers:
 
         restore_leftovers()
 
-        assert holder.guarded is original
+        assert holder.guarded is leftover
 
-    def it_allows_a_holder_that_cannot_be_weakly_referenced(self) -> None:
-        holder = types.SimpleNamespace(guarded=original)
+    def it_repairs_a_module(self) -> None:
+        holder = make_module()
         patches = Patches(INACTIVE)
         patches.install(holder, 'guarded', make_wrapper)
-
+        leftover = holder.guarded
         patches.restore()
+        holder.guarded = leftover
+
         restore_leftovers()
 
         assert holder.guarded is original

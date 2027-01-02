@@ -15,12 +15,20 @@ or through a reference a test kept, and then call the real function silently.
 Owners are shared and reused, so a wrapper kept from an earlier test finds its
 owner active again during the next one and enforces that test's rules.
 
+The holder of an attribute can be a stand-in for a library: anything that is
+neither a plain module nor a plain class, such as a fake object or a MagicMock put
+in sys.modules. Looking into one would run its own code, which may do anything, so
+the original is put back without looking first, and it is not swept. A test's own
+mock of one of its attributes is therefore overwritten when blocking ends, and a
+wrapper put back on it later stays there, passing calls through.
+
 """
 
 from __future__ import annotations
 
 import contextlib
 import weakref
+from types import ModuleType
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -35,11 +43,10 @@ if TYPE_CHECKING:
 
 _WRAPPED_BY = '__test_categories_wrapped_by__'
 
-# Every attribute any blocker or monitor has replaced. The holder itself is referred
-# to, not its name, because pyfakefs rebinds the module globals a later lookup would
-# go through. The reference is weak so that a test's fake modules can be freed. A new
-# holder that reuses the id of a freed one replaces its entry. A holder that cannot be
-# referred to weakly, which only a stand-in for a module can be, is not recorded.
+# Every attribute any blocker or monitor has replaced on a module or class. The holder
+# itself is referred to, not its name, because pyfakefs rebinds the module globals a
+# later lookup would go through. The reference is weak so that a test's fake modules
+# can be freed. A new holder that reuses the id of a freed one replaces its entry.
 _EVER_PATCHED: dict[tuple[int, str], weakref.ref[Any]] = {}
 
 # The wrappers installed so far, by id. A record is read only from an object that is
@@ -67,10 +74,18 @@ def mark_wrapper(
     original: Callable[..., Any],
     owner: _WrapperOwner,
 ) -> Callable[..., Any]:
-    """Record what a patching wrapper wraps, and which blocker or monitor installed it."""
+    """Record what a patching wrapper wraps, and which blocker or monitor installed it.
+
+    A wrapper made from a stand-in class or instance may refuse the record or weak
+    references. It is left unmarked, so it is treated as any other function.
+
+    """
     key = id(wrapper)
-    setattr(wrapper, _WRAPPED_BY, _WrapperRecord(original, owner))
-    _WRAPPERS[key] = weakref.ref(wrapper, lambda _: _WRAPPERS.pop(key, None))
+    # Storing the record runs the stand-in's code, which can raise anything
+    with contextlib.suppress(Exception):
+        reference = weakref.ref(wrapper, lambda _: _WRAPPERS.pop(key, None))
+        setattr(wrapper, _WRAPPED_BY, _WrapperRecord(original, owner))
+        _WRAPPERS[key] = reference
     return wrapper
 
 
@@ -114,7 +129,7 @@ class Patches:
         if wrapper is not original:
             mark_wrapper(wrapper, original, self._owner)
         setattr(holder, name, wrapper)
-        with contextlib.suppress(TypeError):
+        if _is_module_or_class(holder):
             _EVER_PATCHED[id(holder), name] = weakref.ref(holder)
         self._installed.append((holder, name, wrapper, original))
 
@@ -140,28 +155,25 @@ class Patches:
     def restore(self) -> None:
         """Put the originals back where the installed wrappers are still in place.
 
-        Anything else found there was put there by someone else, such as a
-        session-scoped mock, and is left alone.
+        Anything else found on a module or class was put there by someone else, such
+        as a session-scoped mock, and is left alone. A stand-in gets its original
+        back whatever is there.
 
         """
         installed, self._installed = self._installed, []
         for holder, name, wrapper, original in reversed(installed):
-            if _own_attribute(holder, name) is wrapper:
+            # An attribute a class only inherits is not its own, hence vars
+            if not _is_module_or_class(holder) or vars(holder).get(name) is wrapper:
                 setattr(holder, name, original)
 
 
-def _own_attribute(holder: object, name: str) -> Any:  # noqa: ANN401
-    """Return what the holder itself has under name, or None if it has nothing.
+def _is_module_or_class(holder: object) -> bool:
+    """Tell whether looking into the holder runs no code but Python's own.
 
-    An attribute a class only inherits is not its own. A holder without a __dict__,
-    such as a stand-in module that defines __slots__, is asked for the attribute.
+    The type has to be exact, as a subclass can define its own lookup.
 
     """
-    try:
-        namespace = vars(holder)
-    except TypeError:
-        return getattr(holder, name, None)
-    return namespace.get(name)
+    return type(holder) in (ModuleType, type)
 
 
 def restore_leftovers() -> None:
@@ -175,7 +187,7 @@ def restore_leftovers() -> None:
         if holder is None:
             del _EVER_PATCHED[key]
             continue
-        current = _own_attribute(holder, name)
+        current = vars(holder).get(name)
         if current is None:
             continue
         original = unwrap_leftover(current)

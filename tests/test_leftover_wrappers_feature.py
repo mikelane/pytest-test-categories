@@ -204,6 +204,28 @@ class DescribeScopedPatches:
         result.assert_outcomes(passed=4)
         result.stdout.fnmatch_lines(['*SESSION_END_MKDIR_IS_MOCK False*', '*SESSION_END_MKDIR_IS_REAL True*'])
 
+    def it_keeps_a_session_mock_of_a_module_function_made_in_a_test_body(self, pytester: pytest.Pytester) -> None:
+        pytester.makepyfile(
+            test_mock="""
+            import shutil
+            import pytest
+
+            def mock_rmtree(path):
+                pass
+
+            @pytest.mark.small
+            def test_patches(session_mocker):
+                session_mocker.patch.object(shutil, 'rmtree', mock_rmtree)
+
+            def test_still_sees_the_mock():
+                assert shutil.rmtree is mock_rmtree
+            """
+        )
+
+        result = pytester.runpytest_subprocess('--test-categories-enforcement=strict', '-p', 'no:randomly')
+
+        result.assert_outcomes(passed=2)
+
     def it_keeps_a_users_mock_made_during_a_small_test(self, pytester: pytest.Pytester) -> None:
         pytester.makeconftest(SCOPED_CONFTEST)
         pytester.makepyfile(
@@ -576,3 +598,181 @@ class DescribeAStandInThatFailsOnAttributeLookup:
         result = pytester.runpytest_subprocess('--test-categories-enforcement=strict', '-p', 'no:randomly')
 
         result.assert_outcomes(passed=3)
+
+
+@pytest.mark.medium
+class DescribeALibraryStandIn:
+    def it_survives_a_library_stand_in_that_rejects_unknown_attributes(self, pytester: pytest.Pytester) -> None:
+        pytester.makepyfile(
+            test_case="""
+            import sys
+            import pytest
+
+            class StrictLibrary:
+                __slots__ = ('__spec__', 'connect')
+
+                def __init__(self):
+                    self.__spec__ = None
+                    self.connect = lambda *args: 'connection'
+
+                def __getattr__(self, name):
+                    raise AssertionError(f'unexpected use of psycopg2.{name}')
+
+            @pytest.fixture
+            def psycopg2(monkeypatch):
+                monkeypatch.setitem(sys.modules, 'psycopg2', StrictLibrary())
+
+            @pytest.mark.small
+            def test_with_stand_in(psycopg2):
+                pass
+
+            @pytest.mark.small
+            def test_unrelated_small():
+                pass
+
+            @pytest.mark.medium
+            def test_unrelated_medium():
+                pass
+            """
+        )
+
+        result = pytester.runpytest_subprocess('--test-categories-enforcement=strict', '-p', 'no:randomly')
+
+        result.assert_outcomes(passed=3)
+
+    def it_does_not_end_the_session_for_a_library_stand_in_that_is_no_longer_bound(
+        self, pytester: pytest.Pytester
+    ) -> None:
+        pytester.makepyfile(
+            test_case="""
+            import sys
+            import types
+            import pytest
+
+            class ContextBoundLibrary:
+                current = None
+
+                def __getattribute__(self, name):
+                    if ContextBoundLibrary.current is None:
+                        raise RuntimeError('working outside of a connection context')
+                    return getattr(ContextBoundLibrary.current, name)
+
+                def __setattr__(self, name, value):
+                    setattr(ContextBoundLibrary.current, name, value)
+
+            # In a list, as pytest inspects the attributes of a test module
+            libraries = [ContextBoundLibrary()]
+
+            @pytest.fixture
+            def psycopg2(monkeypatch):
+                module = types.ModuleType('psycopg2')
+                module.connect = lambda *args: 'connection'
+                monkeypatch.setattr(ContextBoundLibrary, 'current', module)
+                monkeypatch.setitem(sys.modules, 'psycopg2', libraries[0])
+
+            @pytest.mark.small
+            def test_with_stand_in(psycopg2):
+                pass
+
+            def test_unrelated():
+                pass
+            """
+        )
+
+        result = pytester.runpytest_subprocess('--test-categories-enforcement=strict', '-p', 'no:randomly')
+
+        result.assert_outcomes(passed=2)
+
+    @pytest.mark.parametrize('target', ['socket.socket', 'subprocess.Popen'])
+    def it_runs_a_small_test_with_a_class_stand_in_that_rejects_new_attributes(
+        self, pytester: pytest.Pytester, target: str
+    ) -> None:
+        pytester.makepyfile(
+            test_case=f"""
+            import socket
+            import subprocess
+            import pytest
+
+            class Frozen(type):
+                def __setattr__(cls, name, value):
+                    raise AttributeError('read-only class')
+
+            class Replacement(metaclass=Frozen):
+                pass
+
+            @pytest.fixture
+            def stand_in(monkeypatch):
+                monkeypatch.setattr({target!r}, Replacement)
+
+            @pytest.mark.small
+            def test_with_stand_in(stand_in):
+                pass
+            """
+        )
+
+        result = pytester.runpytest_subprocess('--test-categories-enforcement=strict', '-p', 'no:randomly')
+
+        result.assert_outcomes(passed=1)
+
+    def it_runs_a_small_test_with_a_stand_in_that_cannot_be_weakly_referenced(self, pytester: pytest.Pytester) -> None:
+        pytester.makepyfile(
+            test_case="""
+            import socket
+            import pytest
+
+            class Replacement:
+                __slots__ = ('__dict__',)
+
+                def __init__(self, *args):
+                    pass
+
+            @pytest.fixture
+            def stand_in(monkeypatch):
+                monkeypatch.setattr(socket, 'socket', Replacement())
+
+            @pytest.mark.small
+            def test_with_stand_in(stand_in):
+                pass
+            """
+        )
+
+        result = pytester.runpytest_subprocess('--test-categories-enforcement=strict', '-p', 'no:randomly')
+
+        result.assert_outcomes(passed=1)
+
+    def it_restores_a_library_that_is_a_forwarding_proxy(self, pytester: pytest.Pytester) -> None:
+        pytester.makepyfile(
+            test_case="""
+            import sys
+            import types
+            import pytest
+
+            def connect():
+                return 'connection'
+
+            class LazyLibrary:
+                def __init__(self, module):
+                    object.__setattr__(self, '_module', module)
+                def __getattr__(self, name):
+                    return getattr(self._module, name)
+                def __setattr__(self, name, value):
+                    setattr(self._module, name, value)
+
+            library = types.ModuleType('psycopg2')
+            library.connect = connect
+            sys.modules['psycopg2'] = LazyLibrary(library)
+
+            @pytest.mark.small
+            def test_small():
+                pass
+
+            def test_finds_the_original():
+                assert library.connect is connect
+            """
+        )
+
+        result = pytester.runpytest_subprocess('--test-categories-enforcement=off', '-p', 'no:randomly')
+        result.assert_outcomes(passed=2)
+
+        result = pytester.runpytest_subprocess('--test-categories-enforcement=strict', '-p', 'no:randomly')
+        result.assert_outcomes(passed=2)
