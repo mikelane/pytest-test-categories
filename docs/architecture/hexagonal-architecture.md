@@ -269,15 +269,17 @@ class SocketPatchingNetworkBlocker(NetworkBlockerPort):
     Intercepts socket.connect() calls and blocks based on test size.
     """
 
-    def activate(self, test_size: TestSize, enforcement_mode: EnforcementMode) -> None:
-        # Store original socket class
-        self._original_socket = socket.socket
-        # Replace with guarded version
-        socket.socket = self._create_guarded_socket()
+    def model_post_init(self, context: object, /) -> None:
+        # Records every attribute this blocker replaces
+        self._patches = Patches(self)
 
-    def deactivate(self) -> None:
-        # Restore original
-        socket.socket = self._original_socket
+    def _do_activate(self, test_size: TestSize, enforcement_mode: EnforcementMode) -> None:
+        # Replace with a guarded version, remembering the original
+        self._patches.install(socket, 'socket', self._create_patched_socket_class)
+
+    def _do_deactivate(self) -> None:
+        # Put the original back, unless someone else has replaced the wrapper since
+        self._patches.restore()
 
 
 class FakeNetworkBlocker(NetworkBlockerPort):
