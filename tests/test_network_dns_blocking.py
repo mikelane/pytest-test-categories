@@ -474,10 +474,12 @@ class DescribeLeftoverLookupWrappers:
         mocker: MockerFixture,
         blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
     ) -> None:
-        with blocking(EnforcementMode.WARN) as blocker:
+        # Undone before the blocking fixture restores the real lookups, or this
+        # would put the fixture's stub back at teardown
+        with blocking(EnforcementMode.WARN) as blocker, monkeypatch.context() as patch:
             blocker.deactivate()
             mock = mocker.MagicMock()
-            monkeypatch.setattr(socket, 'getaddrinfo', mock)
+            patch.setattr(socket, 'getaddrinfo', mock)
             blocker.activate(TestSize.SMALL, EnforcementMode.WARN)
 
             socket.getaddrinfo('example.com', 80)
@@ -492,10 +494,10 @@ class DescribeLeftoverLookupWrappers:
         monkeypatch: pytest.MonkeyPatch,
         blocking: Callable[..., AbstractContextManager[SocketPatchingNetworkBlocker]],
     ) -> None:
-        with blocking(EnforcementMode.WARN) as blocker:
+        with blocking(EnforcementMode.WARN) as blocker, monkeypatch.context() as patch:
             decorated = functools.wraps(socket.getaddrinfo)(lambda *_: 'decorated')
             blocker.deactivate()
-            monkeypatch.setattr(socket, 'getaddrinfo', decorated)
+            patch.setattr(socket, 'getaddrinfo', decorated)
             blocker.activate(TestSize.SMALL, EnforcementMode.WARN)
 
             assert str(socket.getaddrinfo('example.com', 80)) == 'decorated'

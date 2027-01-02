@@ -195,6 +195,35 @@ Understanding the architecture helps explain why this works:
 └─────────────────────────────────────────────────────────────────┘
 ```
 
+## Patching a Guarded Function Yourself
+
+A patch you make with `monkeypatch` or `mocker` **inside the test body** replaces the plugin's wrapper, so your mock is what gets called. This works for any guarded function.
+
+A patch that is already in place when the test body starts (made by a fixture, or still held by a module- or session-scoped one) depends on the function:
+
+| Already mocked before the test body | In a small test |
+|---|---|
+| `socket.gethostbyname`, `gethostbyname_ex`, `getaddrinfo`, `gethostbyaddr`, `getnameinfo`, `os.exec*`, `os.spawn*`, `BaseProcess.start`, `threading.Thread`, `ProcessPoolExecutor`, `ThreadPoolExecutor.__init__` | Left alone: your mock is called |
+| `pathlib.Path` methods, the guarded `os` and `shutil` file functions, `subprocess.run`, `call`, `check_call`, `check_output`, `os.system`, `os.popen`, `time.sleep`, `asyncio.sleep`, `sqlite3.connect`, `psycopg2.connect`, `psycopg.connect`, `pymysql.connect`, `sqlalchemy.create_engine` | Still guarded: calling it is a violation and your mock is not reached |
+| `builtins.open` | Your mock is called, but **all** filesystem blocking is off for that test, including `pathlib`, `os` and `shutil` |
+| `subprocess.Popen`, `socket.socket`, `pymongo.MongoClient`, `redis.Redis`, `redis.StrictRedis` | Replaced with a `MagicMock` (the `mocker.patch` default): the first call returns your mock itself, not its `return_value`, and your mock records no call. The second call raises `StopIteration`. Nothing is reported. `socket.socket` and the database clients do this in medium tests too. Replaced with a class of your own, `Popen` and `socket.socket` are still guarded |
+
+So where a function is still guarded, patch it in the test body:
+
+```python
+@pytest.mark.small
+def test_retries(mocker):
+    sleep = mocker.patch('time.sleep')
+    retry_twice()
+    assert sleep.call_count == 2
+```
+
+Your mock is not removed when blocking ends: a module- or session-scoped patch lasts as long as its fixture. That includes a module- or session-scoped mock made in a test body: later tests treat it as a mock made before their body, so where the table says your mock is called, that function is not guarded in them, and for `builtins.open` that turns off all filesystem blocking.
+
+`monkeypatch` and `mocker` undo during teardown, after the plugin has stopped blocking, so they can put the plugin's wrapper back. The plugin removes it before each test body and after each test's teardown. A wrapper reached before then, for example by fixture teardown code, calls the real function without reporting a violation, and so does a reference your test kept. During a later test that is guarded, a kept reference is checked under that test's rules.
+
+A library that has been replaced in `sys.modules` by something other than a plain module, such as a fake object or a `MagicMock`, is treated differently, because looking into it would run its own code. When blocking ends, the plugin puts the earlier function back there even over your mock. A wrapper that `monkeypatch` or `mocker` puts back on it afterwards is not removed; it calls the real function.
+
 ## Best Practices
 
 ### 1. Choose the Right Mocking Library

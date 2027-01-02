@@ -31,6 +31,7 @@ import builtins
 import os
 import pathlib
 import shutil
+from functools import partial
 from io import (
     BufferedRandom,
     BufferedReader,
@@ -50,13 +51,17 @@ from pydantic import (
     PrivateAttr,
 )
 
+from pytest_test_categories.adapters.patching import Patches
 from pytest_test_categories.adapters.worker_replacement import StdlibWorkerReplacement
 from pytest_test_categories.exceptions import FilesystemAccessViolationError
 from pytest_test_categories.ports.filesystem import (
     FilesystemBlockerPort,
     FilesystemOperation,
 )
-from pytest_test_categories.ports.network import EnforcementMode
+from pytest_test_categories.ports.network import (
+    BlockerState,
+    EnforcementMode,
+)
 from pytest_test_categories.types import TestSize
 
 if TYPE_CHECKING:
@@ -96,7 +101,8 @@ def _virtual_filesystem_is_active() -> bool:
     """
     if pathlib.Path.__module__ != _REAL_PATH_MODULE:
         return True
-    if builtins.open.__module__ != _REAL_OPEN_MODULE:
+    # A test may have deleted open, which leaves the other file functions to guard
+    if hasattr(builtins, 'open') and builtins.open.__module__ != _REAL_OPEN_MODULE:
         return True
     if not isinstance(os, ModuleType):
         # mypy sees `os` as statically typed to the real module and considers this
@@ -106,36 +112,24 @@ def _virtual_filesystem_is_active() -> bool:
     return not isinstance(shutil, ModuleType)
 
 
-class _OriginalFunctions:
-    """Container for storing original functions before patching."""
-
-    def __init__(self) -> None:
-        self.open: Callable[..., OpenReturnType] | None = None
-        # pathlib.Path methods
-        self.path_read_text: Callable[..., str] | None = None
-        self.path_write_text: Callable[..., int] | None = None
-        self.path_read_bytes: Callable[..., bytes] | None = None
-        self.path_write_bytes: Callable[..., int] | None = None
-        self.path_open: Callable[..., OpenReturnType] | None = None
-        self.path_unlink: Callable[..., None] | None = None
-        self.path_mkdir: Callable[..., None] | None = None
-        self.path_rmdir: Callable[..., None] | None = None
-        self.path_rename: Callable[..., Path] | None = None
-        self.path_replace: Callable[..., Path] | None = None
-        # os module functions
-        self.os_remove: Callable[..., None] | None = None
-        self.os_unlink: Callable[..., None] | None = None
-        self.os_mkdir: Callable[..., None] | None = None
-        self.os_makedirs: Callable[..., None] | None = None
-        self.os_rmdir: Callable[..., None] | None = None
-        self.os_rename: Callable[..., None] | None = None
-        self.os_replace: Callable[..., None] | None = None
-        # shutil functions
-        self.shutil_copy: Callable[..., str] | None = None
-        self.shutil_copy2: Callable[..., str] | None = None
-        self.shutil_copytree: Callable[..., str] | None = None
-        self.shutil_move: Callable[..., str] | None = None
-        self.shutil_rmtree: Callable[..., None] | None = None
+_PATH_METHODS = {
+    'read_text': FilesystemOperation.READ,
+    'write_text': FilesystemOperation.WRITE,
+    'read_bytes': FilesystemOperation.READ,
+    'write_bytes': FilesystemOperation.WRITE,
+    'unlink': FilesystemOperation.DELETE,
+    'mkdir': FilesystemOperation.CREATE,
+    'rmdir': FilesystemOperation.DELETE,
+    'rename': FilesystemOperation.MODIFY,
+    'replace': FilesystemOperation.MODIFY,
+}
+_OS_FUNCTIONS = {
+    'remove': FilesystemOperation.DELETE,
+    'unlink': FilesystemOperation.DELETE,
+    'mkdir': FilesystemOperation.CREATE,
+    'makedirs': FilesystemOperation.CREATE,
+    'rmdir': FilesystemOperation.DELETE,
+}
 
 
 class FilesystemPatchingBlocker(FilesystemBlockerPort):
@@ -175,10 +169,11 @@ class FilesystemPatchingBlocker(FilesystemBlockerPort):
     current_allowed_paths: frozenset[Path] = Field(default_factory=frozenset, description='Allowed paths')
     current_test_nodeid: str = Field(default='', description='Test node ID')
     _worker_replacement: StdlibWorkerReplacement = PrivateAttr(default_factory=StdlibWorkerReplacement)
+    _patches: Patches = PrivateAttr()
 
     def model_post_init(self, context: object, /) -> None:  # noqa: ARG002
-        """Initialize post-Pydantic setup, storing reference to original functions."""
-        object.__setattr__(self, '_originals', _OriginalFunctions())
+        """Initialize post-Pydantic setup."""
+        self._patches = Patches(self)
 
     def _do_activate(
         self,
@@ -208,28 +203,22 @@ class FilesystemPatchingBlocker(FilesystemBlockerPort):
             # docstring on _virtual_filesystem_is_active for why).
             return
 
-        originals: _OriginalFunctions = object.__getattribute__(self, '_originals')
-
-        # Store and patch builtins.open
-        originals.open = builtins.open
-        builtins.open = self._create_patched_open()  # type: ignore[assignment]
-
-        # Store and patch pathlib.Path methods
-        self._patch_pathlib_methods(originals)
-
-        # Store and patch os module functions
-        self._patch_os_functions(originals)
-
-        # Store and patch shutil functions
-        self._patch_shutil_functions(originals)
+        self._patches.install(builtins, 'open', self._create_patched_open)
+        self._patches.install(pathlib.Path, 'open', self._create_patched_path_open)
+        for name, operation in _PATH_METHODS.items():
+            create = partial(self._create_patched_path_method, operation=operation)
+            self._patches.install(pathlib.Path, name, create)
+        for name, operation in _OS_FUNCTIONS.items():
+            self._patches.install(os, name, partial(self._create_patched_os_function, operation=operation))
+        for name in ('rename', 'replace'):
+            self._patches.install(os, name, self._create_patched_os_rename)
+        for name in ('copy', 'copy2', 'copytree', 'move'):
+            self._patches.install(shutil, name, self._create_patched_shutil_copy)
+        self._patches.install(shutil, 'rmtree', self._create_patched_shutil_rmtree)
 
     def _do_deactivate(self) -> None:
-        """Restore the original filesystem functions.
-
-        Restores all patched functions to their original implementations.
-
-        """
-        self._restore_all_functions()
+        """Restore the original filesystem functions."""
+        self._patches.restore()
 
     def _do_check_access_allowed(self, path: Path, operation: FilesystemOperation) -> bool:  # noqa: ARG002
         """Check if filesystem access to path is allowed by test size rules.
@@ -252,6 +241,9 @@ class FilesystemPatchingBlocker(FilesystemBlockerPort):
             True if the access is allowed, False if it should be blocked.
 
         """
+        if self.state != BlockerState.ACTIVE:
+            # Reached through a wrapper kept past deactivation, e.g. during teardown
+            return True
         if self._worker_replacement.is_happening_here():
             # A violation here would kill the pool's management thread instead of failing the test.
             return True
@@ -309,194 +301,13 @@ class FilesystemPatchingBlocker(FilesystemBlockerPort):
         This is safe to call regardless of current state.
 
         """
-        self._restore_all_functions()
+        self._patches.restore()
 
         super().reset()
         self.current_test_size = None
         self.current_enforcement_mode = None
         self.current_allowed_paths = frozenset()
         self.current_test_nodeid = ''
-
-    def _restore_all_functions(self) -> None:
-        """Restore all patched functions to their original implementations."""
-        originals: _OriginalFunctions = object.__getattribute__(self, '_originals')
-
-        # Restore builtins.open
-        if originals.open is not None:
-            builtins.open = originals.open  # type: ignore[assignment]
-            originals.open = None
-
-        # Restore pathlib.Path methods
-        self._restore_pathlib_methods(originals)
-
-        # Restore os module functions
-        self._restore_os_functions(originals)
-
-        # Restore shutil functions
-        self._restore_shutil_functions(originals)
-
-    def _patch_pathlib_methods(self, originals: _OriginalFunctions) -> None:
-        """Patch pathlib.Path methods to intercept filesystem access."""
-        # Store originals
-        originals.path_read_text = pathlib.Path.read_text
-        originals.path_write_text = pathlib.Path.write_text
-        originals.path_read_bytes = pathlib.Path.read_bytes
-        originals.path_write_bytes = pathlib.Path.write_bytes
-        originals.path_open = pathlib.Path.open
-        originals.path_unlink = pathlib.Path.unlink
-        originals.path_mkdir = pathlib.Path.mkdir
-        originals.path_rmdir = pathlib.Path.rmdir
-        originals.path_rename = pathlib.Path.rename
-        originals.path_replace = pathlib.Path.replace
-
-        # Create patched versions
-        pathlib.Path.read_text = self._create_patched_path_method(  # type: ignore[method-assign]
-            originals.path_read_text, FilesystemOperation.READ
-        )
-        pathlib.Path.write_text = self._create_patched_path_method(  # type: ignore[method-assign]
-            originals.path_write_text, FilesystemOperation.WRITE
-        )
-        pathlib.Path.read_bytes = self._create_patched_path_method(  # type: ignore[method-assign]
-            originals.path_read_bytes, FilesystemOperation.READ
-        )
-        pathlib.Path.write_bytes = self._create_patched_path_method(  # type: ignore[method-assign]
-            originals.path_write_bytes, FilesystemOperation.WRITE
-        )
-        pathlib.Path.open = self._create_patched_path_open(originals.path_open)  # type: ignore[method-assign,assignment]
-        pathlib.Path.unlink = self._create_patched_path_method(  # type: ignore[method-assign]
-            originals.path_unlink, FilesystemOperation.DELETE
-        )
-        pathlib.Path.mkdir = self._create_patched_path_method(  # type: ignore[method-assign]
-            originals.path_mkdir, FilesystemOperation.CREATE
-        )
-        pathlib.Path.rmdir = self._create_patched_path_method(  # type: ignore[method-assign]
-            originals.path_rmdir, FilesystemOperation.DELETE
-        )
-        pathlib.Path.rename = self._create_patched_path_method(  # type: ignore[method-assign]
-            originals.path_rename, FilesystemOperation.MODIFY
-        )
-        pathlib.Path.replace = self._create_patched_path_method(  # type: ignore[method-assign]
-            originals.path_replace, FilesystemOperation.MODIFY
-        )
-
-    def _restore_pathlib_methods(self, originals: _OriginalFunctions) -> None:
-        """Restore pathlib.Path methods to their original implementations."""
-        self._restore_pathlib_io_methods(originals)
-        self._restore_pathlib_fs_methods(originals)
-
-    def _restore_pathlib_io_methods(self, originals: _OriginalFunctions) -> None:
-        """Restore pathlib.Path I/O methods (read/write/open)."""
-        if originals.path_read_text is not None:
-            pathlib.Path.read_text = originals.path_read_text  # type: ignore[method-assign]
-            originals.path_read_text = None
-        if originals.path_write_text is not None:
-            pathlib.Path.write_text = originals.path_write_text  # type: ignore[method-assign]
-            originals.path_write_text = None
-        if originals.path_read_bytes is not None:
-            pathlib.Path.read_bytes = originals.path_read_bytes  # type: ignore[method-assign]
-            originals.path_read_bytes = None
-        if originals.path_write_bytes is not None:
-            pathlib.Path.write_bytes = originals.path_write_bytes  # type: ignore[method-assign]
-            originals.path_write_bytes = None
-        if originals.path_open is not None:
-            pathlib.Path.open = originals.path_open  # type: ignore[method-assign,assignment]
-            originals.path_open = None
-
-    def _restore_pathlib_fs_methods(self, originals: _OriginalFunctions) -> None:
-        """Restore pathlib.Path filesystem methods (unlink/mkdir/rmdir/rename/replace)."""
-        if originals.path_unlink is not None:
-            pathlib.Path.unlink = originals.path_unlink  # type: ignore[method-assign]
-            originals.path_unlink = None
-        if originals.path_mkdir is not None:
-            pathlib.Path.mkdir = originals.path_mkdir  # type: ignore[method-assign]
-            originals.path_mkdir = None
-        if originals.path_rmdir is not None:
-            pathlib.Path.rmdir = originals.path_rmdir  # type: ignore[method-assign]
-            originals.path_rmdir = None
-        if originals.path_rename is not None:
-            pathlib.Path.rename = originals.path_rename  # type: ignore[method-assign,assignment]
-            originals.path_rename = None
-        if originals.path_replace is not None:
-            pathlib.Path.replace = originals.path_replace  # type: ignore[method-assign,assignment]
-            originals.path_replace = None
-
-    def _patch_os_functions(self, originals: _OriginalFunctions) -> None:
-        """Patch os module functions to intercept filesystem access."""
-        # Store originals
-        originals.os_remove = os.remove
-        originals.os_unlink = os.unlink
-        originals.os_mkdir = os.mkdir
-        originals.os_makedirs = os.makedirs
-        originals.os_rmdir = os.rmdir
-        originals.os_rename = os.rename
-        originals.os_replace = os.replace
-
-        # Create patched versions
-        os.remove = self._create_patched_os_function(originals.os_remove, FilesystemOperation.DELETE)
-        os.unlink = self._create_patched_os_function(originals.os_unlink, FilesystemOperation.DELETE)
-        os.mkdir = self._create_patched_os_function(originals.os_mkdir, FilesystemOperation.CREATE)
-        os.makedirs = self._create_patched_os_function(originals.os_makedirs, FilesystemOperation.CREATE)
-        os.rmdir = self._create_patched_os_function(originals.os_rmdir, FilesystemOperation.DELETE)
-        os.rename = self._create_patched_os_rename(originals.os_rename)
-        os.replace = self._create_patched_os_rename(originals.os_replace)
-
-    def _restore_os_functions(self, originals: _OriginalFunctions) -> None:
-        """Restore os module functions to their original implementations."""
-        if originals.os_remove is not None:
-            os.remove = originals.os_remove
-            originals.os_remove = None
-        if originals.os_unlink is not None:
-            os.unlink = originals.os_unlink
-            originals.os_unlink = None
-        if originals.os_mkdir is not None:
-            os.mkdir = originals.os_mkdir
-            originals.os_mkdir = None
-        if originals.os_makedirs is not None:
-            os.makedirs = originals.os_makedirs
-            originals.os_makedirs = None
-        if originals.os_rmdir is not None:
-            os.rmdir = originals.os_rmdir
-            originals.os_rmdir = None
-        if originals.os_rename is not None:
-            os.rename = originals.os_rename
-            originals.os_rename = None
-        if originals.os_replace is not None:
-            os.replace = originals.os_replace
-            originals.os_replace = None
-
-    def _patch_shutil_functions(self, originals: _OriginalFunctions) -> None:
-        """Patch shutil functions to intercept filesystem access."""
-        # Store originals
-        originals.shutil_copy = shutil.copy
-        originals.shutil_copy2 = shutil.copy2
-        originals.shutil_copytree = shutil.copytree
-        originals.shutil_move = shutil.move
-        originals.shutil_rmtree = shutil.rmtree
-
-        # Create patched versions
-        shutil.copy = self._create_patched_shutil_copy(originals.shutil_copy)  # type: ignore[assignment]
-        shutil.copy2 = self._create_patched_shutil_copy(originals.shutil_copy2)  # type: ignore[assignment]
-        shutil.copytree = self._create_patched_shutil_copy(originals.shutil_copytree)  # type: ignore[assignment]
-        shutil.move = self._create_patched_shutil_copy(originals.shutil_move)
-        shutil.rmtree = self._create_patched_shutil_rmtree(originals.shutil_rmtree)  # type: ignore[assignment]
-
-    def _restore_shutil_functions(self, originals: _OriginalFunctions) -> None:
-        """Restore shutil functions to their original implementations."""
-        if originals.shutil_copy is not None:
-            shutil.copy = originals.shutil_copy  # type: ignore[assignment]
-            originals.shutil_copy = None
-        if originals.shutil_copy2 is not None:
-            shutil.copy2 = originals.shutil_copy2  # type: ignore[assignment]
-            originals.shutil_copy2 = None
-        if originals.shutil_copytree is not None:
-            shutil.copytree = originals.shutil_copytree  # type: ignore[assignment]
-            originals.shutil_copytree = None
-        if originals.shutil_move is not None:
-            shutil.move = originals.shutil_move
-            originals.shutil_move = None
-        if originals.shutil_rmtree is not None:
-            shutil.rmtree = originals.shutil_rmtree  # type: ignore[assignment]
-            originals.shutil_rmtree = None
 
     def _create_patched_path_method(
         self,
@@ -652,7 +463,10 @@ class FilesystemPatchingBlocker(FilesystemBlockerPort):
 
         return patched_rmtree
 
-    def _create_patched_open(self) -> Callable[..., OpenReturnType]:
+    def _create_patched_open(
+        self,
+        original_open: Callable[..., OpenReturnType],
+    ) -> Callable[..., OpenReturnType]:
         """Create a wrapper for builtins.open that intercepts file access.
 
         Returns:
@@ -660,11 +474,6 @@ class FilesystemPatchingBlocker(FilesystemBlockerPort):
 
         """
         blocker = self
-        originals: _OriginalFunctions = object.__getattribute__(self, '_originals')
-        original_open = originals.open
-        if original_open is None:
-            msg = 'original_open should be set during activation'
-            raise RuntimeError(msg)
 
         def patched_open(
             file: str | Path,

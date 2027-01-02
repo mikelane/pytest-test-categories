@@ -185,7 +185,7 @@ class DatabasePatchingBlocker(DatabaseBlockerPort):
     - redis.Redis, redis.StrictRedis (if installed)
     - sqlalchemy.create_engine (if installed)
 
-    The patching is reversible - deactivate() restores originals.
+    The patching is reversible - deactivate() restores originals unless something else has replaced the wrapper, and leftover wrappers are removed after teardown.
 
     """
 ```

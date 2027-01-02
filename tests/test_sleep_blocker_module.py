@@ -23,6 +23,12 @@ Small tests should not depend on wall-clock time. Sleep calls indicate:
 
 from __future__ import annotations
 
+import asyncio
+from typing import (
+    TYPE_CHECKING,
+    Any,
+)
+
 import pytest
 from icontract import ViolationError
 
@@ -35,6 +41,17 @@ from pytest_test_categories.ports.network import (
 )
 from pytest_test_categories.ports.sleep import SleepAttempt
 from pytest_test_categories.types import TestSize
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+
+@pytest.fixture
+def strict_blocker() -> Iterator[SleepPatchingBlocker]:
+    blocker = SleepPatchingBlocker()
+    blocker.activate(TestSize.SMALL, EnforcementMode.STRICT)
+    yield blocker
+    blocker.reset()
 
 
 @pytest.mark.small
@@ -390,6 +407,21 @@ class DescribeSleepPatchingBlocker:
         blocker.deactivate()
 
         assert asyncio.sleep is original_sleep
+
+    @pytest.mark.usefixtures('strict_blocker')
+    @pytest.mark.parametrize('kwargs', [{'seconds': 5}, {}], ids=['misnamed-delay', 'no-arguments'])
+    def it_leaves_a_call_without_a_delay_to_the_real_asyncio_sleep(self, kwargs: dict[str, Any]) -> None:
+        # Driven by hand: on Windows, starting an event loop connects over localhost,
+        # which a strict small test blocks
+        with pytest.raises(TypeError):
+            asyncio.sleep(**kwargs).send(None)
+
+    @pytest.mark.usefixtures('strict_blocker')
+    def it_reports_the_delay_of_an_asyncio_sleep_called_by_keyword(self) -> None:
+        with pytest.raises(SleepViolationError) as violation:
+            asyncio.sleep(delay=5).send(None)
+
+        assert violation.value.duration == 5
 
 
 @pytest.mark.small

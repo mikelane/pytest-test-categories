@@ -43,6 +43,7 @@ from pytest_test_categories.adapters.database import DatabasePatchingBlocker
 from pytest_test_categories.adapters.external_systems import ExternalSystemsDetector
 from pytest_test_categories.adapters.filesystem import FilesystemPatchingBlocker
 from pytest_test_categories.adapters.network import SocketPatchingNetworkBlocker
+from pytest_test_categories.adapters.patching import restore_leftovers
 from pytest_test_categories.adapters.process import SubprocessPatchingBlocker
 from pytest_test_categories.adapters.pytest_adapter import (
     PytestConfigAdapter,
@@ -367,8 +368,12 @@ def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None) -> 
         yield  # Let the test run
     finally:
         # Ensure timer is always stopped, even if test fails
-        if timer.state == TimerState.RUNNING:
-            timer.stop()
+        try:
+            if timer.state == TimerState.RUNNING:
+                timer.stop()
+        finally:
+            # Teardown has run, so a test's monkeypatch or mocker may have put a wrapper back
+            restore_leftovers()
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -406,6 +411,9 @@ def pytest_runtest_call(item: pytest.Item) -> Generator[None, None, None]:  # no
         Control to pytest to run the test.
 
     """
+    # Setup has run, so a fixture torn down there may have put a wrapper back
+    restore_leftovers()
+
     enforcement_mode = _get_enforcement_mode(item.config)
 
     if enforcement_mode == EnforcementMode.OFF:

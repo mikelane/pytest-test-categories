@@ -192,7 +192,7 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
     - os.system, os.popen
     - multiprocessing's BaseProcess.start
 
-    The patching is reversible - deactivate() restores originals.
+    The patching is reversible - deactivate() restores originals unless something else has replaced the wrapper, and leftover wrappers are removed after teardown.
 
     """
 ```
