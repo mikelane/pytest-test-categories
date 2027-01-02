@@ -37,6 +37,7 @@ OPTIONAL_LIBRARIES = {
 ONE_PER_ADAPTER = {
     ('builtins', 'open'),
     ('socket', 'socket'),
+    ('socket', 'getaddrinfo'),
     ('subprocess', 'run'),
     ('time', 'sleep'),
     ('sqlite3', 'connect'),
