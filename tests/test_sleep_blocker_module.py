@@ -416,6 +416,13 @@ class DescribeSleepPatchingBlocker:
         with pytest.raises(TypeError):
             asyncio.sleep(**kwargs).send(None)
 
+    @pytest.mark.usefixtures('strict_blocker')
+    def it_reports_the_delay_of_an_asyncio_sleep_called_by_keyword(self) -> None:
+        with pytest.raises(SleepViolationError) as violation:
+            asyncio.sleep(delay=5).send(None)
+
+        assert violation.value.duration == 5
+
 
 @pytest.mark.small
 class DescribeSleepViolationError:
