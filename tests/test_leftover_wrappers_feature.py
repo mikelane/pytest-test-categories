@@ -481,14 +481,16 @@ class DescribeAnAutospeccedAsyncioSleep:
         'body',
         [
             pytest.param(
-                'asyncio.run(asyncio.sleep(1)); sleep.assert_awaited_once_with(delay=1)',
+                'pytest.raises(StopIteration, asyncio.sleep(1).send, None); sleep.assert_awaited_once_with(delay=1)',
                 id='positional-call-matched-by-keyword',
             ),
             pytest.param(
-                'with pytest.raises(TypeError): asyncio.run(asyncio.sleep(1, 2, 3, 4))', id='wrong-call-rejected'
+                'pytest.raises(TypeError, lambda: asyncio.sleep(1, 2, 3, 4).send(None))', id='wrong-call-rejected'
             ),
         ],
     )
+    # The coroutines are driven by hand: on Windows, starting an event loop connects
+    # over localhost, which a strict small test blocks
     def it_has_the_signature_of_the_real_function(self, pytester: pytest.Pytester, body: str) -> None:
         pytester.makepyfile(
             test_case=f"""

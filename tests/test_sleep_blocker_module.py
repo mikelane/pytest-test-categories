@@ -411,8 +411,10 @@ class DescribeSleepPatchingBlocker:
     @pytest.mark.usefixtures('strict_blocker')
     @pytest.mark.parametrize('kwargs', [{'seconds': 5}, {}], ids=['misnamed-delay', 'no-arguments'])
     def it_leaves_a_call_without_a_delay_to_the_real_asyncio_sleep(self, kwargs: dict[str, Any]) -> None:
+        # Driven by hand: on Windows, starting an event loop connects over localhost,
+        # which a strict small test blocks
         with pytest.raises(TypeError):
-            asyncio.run(asyncio.sleep(**kwargs))
+            asyncio.sleep(**kwargs).send(None)
 
 
 @pytest.mark.small
