@@ -123,7 +123,7 @@ _PATH_METHODS = {
     'rename': FilesystemOperation.MODIFY,
     'replace': FilesystemOperation.MODIFY,
 }
-_OS_PATH_FUNCTIONS = {
+_OS_FUNCTIONS = {
     'remove': FilesystemOperation.DELETE,
     'unlink': FilesystemOperation.DELETE,
     'mkdir': FilesystemOperation.CREATE,
@@ -208,7 +208,7 @@ class FilesystemPatchingBlocker(FilesystemBlockerPort):
         for name, operation in _PATH_METHODS.items():
             create = partial(self._create_patched_path_method, operation=operation)
             self._patches.install(pathlib.Path, name, create)
-        for name, operation in _OS_PATH_FUNCTIONS.items():
+        for name, operation in _OS_FUNCTIONS.items():
             self._patches.install(os, name, partial(self._create_patched_os_function, operation=operation))
         for name in ('rename', 'replace'):
             self._patches.install(os, name, self._create_patched_os_rename)

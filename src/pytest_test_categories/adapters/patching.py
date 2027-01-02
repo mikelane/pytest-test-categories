@@ -6,8 +6,9 @@ that a wrapper left behind after deactivation is not mistaken for the original.
 A test's own patch can put a wrapper back after its owner has deactivated:
 monkeypatch and mocker save the wrapper as the original during the call phase and
 restore it during teardown. Every attribute replaced through Patches is
-remembered, so that restore_leftovers can repair it before a test body, since
-setup may have torn down a fixture of wider scope, and after teardown.
+remembered, so that restore_leftovers can repair it. That runs after teardown,
+and again before each test body, because setup may have torn down a fixture of
+wider scope.
 
 Wrappers can still be reached once their owner has deactivated, during teardown
 or through a reference a test kept, and then call the real function silently.
@@ -39,7 +40,7 @@ _WRAPPED_BY = '__test_categories_wrapped_by__'
 # go through. The reference is weak so that a test's fake modules can be freed. A new
 # holder that reuses the id of a freed one replaces its entry. A holder that cannot be
 # referred to weakly, which only a stand-in for a module can be, is not recorded.
-_PATCHED: dict[tuple[int, str], weakref.ref[Any]] = {}
+_EVER_PATCHED: dict[tuple[int, str], weakref.ref[Any]] = {}
 
 
 class _WrapperOwner(Protocol):
@@ -107,7 +108,7 @@ class Patches:
             mark_wrapper(wrapper, original, self._owner)
         setattr(holder, name, wrapper)
         with contextlib.suppress(TypeError):
-            _PATCHED[id(holder), name] = weakref.ref(holder)
+            _EVER_PATCHED[id(holder), name] = weakref.ref(holder)
         self._installed.append((holder, name, wrapper, original))
 
     def install_unless_mocked(
@@ -162,10 +163,10 @@ def restore_leftovers() -> None:
     The wrapper of an owner that is still active is left in place.
 
     """
-    for key, reference in list(_PATCHED.items()):
+    for key, reference in list(_EVER_PATCHED.items()):
         holder, name = reference(), key[1]
         if holder is None:
-            del _PATCHED[key]
+            del _EVER_PATCHED[key]
             continue
         current = _own_attribute(holder, name)
         if current is None:
@@ -186,9 +187,9 @@ def unwrap_leftover(function: Callable[..., Any]) -> Callable[..., Any]:
 
     """
     record = _wrapper_record(function)
-    if record is None or record[1].state == BlockerState.ACTIVE:
+    if record is None or record.owner.state == BlockerState.ACTIVE:
         return function
-    return unwrap_leftover(record[0])
+    return unwrap_leftover(record.original)
 
 
 def patchable_original(function: Callable[..., Any] | None, real: Callable[..., Any]) -> Callable[..., Any] | None:
@@ -208,11 +209,11 @@ def patchable_original(function: Callable[..., Any] | None, real: Callable[..., 
 
 def _beneath_wrappers(function: Callable[..., Any]) -> Callable[..., Any]:
     record = _wrapper_record(function)
-    return function if record is None else _beneath_wrappers(record[0])
+    return function if record is None else _beneath_wrappers(record.original)
 
 
-def _wrapper_record(function: Callable[..., Any]) -> tuple[Callable[..., Any], _WrapperOwner] | None:
-    """Return the original and owner of a patching wrapper.
+def _wrapper_record(function: Callable[..., Any]) -> _WrapperRecord | None:
+    """Return what was recorded about a patching wrapper.
 
     The wrapper is matched by identity, so a decorator that copied its attributes
     is not mistaken for it.
@@ -221,5 +222,5 @@ def _wrapper_record(function: Callable[..., Any]) -> tuple[Callable[..., Any], _
     record = getattr(function, _WRAPPED_BY, None)
     # An object such as a stub can answer to any attribute name, so check what came back
     if isinstance(record, _WrapperRecord) and record.wrapper is function:
-        return record.original, record.owner
+        return record
     return None
