@@ -333,7 +333,7 @@ class FilesystemPatchingBlocker(FilesystemBlockerPort):
     - os.open, os.mkdir, os.remove, etc.
     - pathlib.Path.open, Path.read_text, etc.
 
-    The patching is reversible - deactivate() restores originals.
+    The patching is reversible - deactivate() restores originals unless something else has replaced the wrapper, and leftover wrappers are removed after teardown.
 
     Warning:
         This adapter modifies global state. Always use in a try/finally
