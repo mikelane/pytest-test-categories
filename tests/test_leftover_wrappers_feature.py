@@ -537,3 +537,42 @@ class DescribeADeletedOpen:
 
         result.assert_outcomes(passed=1, failed=1)
         result.stdout.fnmatch_lines(['*FilesystemAccessViolationError*'])
+
+
+@pytest.mark.medium
+class DescribeAStandInThatFailsOnAttributeLookup:
+    @pytest.mark.parametrize('hook', ['__getattr__', '__getattribute__'])
+    def it_does_not_end_the_session(self, pytester: pytest.Pytester, hook: str) -> None:
+        pytester.makepyfile(
+            test_case=f"""
+            import time
+            import pytest
+
+            class Unbound:
+                def {hook}(self, name):
+                    raise RuntimeError('unbound proxy')
+
+                def __call__(self, *args):
+                    pass
+
+            @pytest.fixture(scope='module')
+            def stand_in():
+                with pytest.MonkeyPatch.context() as patch:
+                    patch.setattr(time, 'sleep', Unbound())
+                    yield
+
+            @pytest.mark.small
+            def test_first():
+                pass
+
+            def test_unsized(stand_in):
+                pass
+
+            def test_after():
+                pass
+            """
+        )
+
+        result = pytester.runpytest_subprocess('--test-categories-enforcement=strict', '-p', 'no:randomly')
+
+        result.assert_outcomes(passed=3)

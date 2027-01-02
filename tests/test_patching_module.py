@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import gc
+import time
 import types
 import weakref
 from typing import (
@@ -21,10 +22,17 @@ from pytest_test_categories.adapters.patching import (
     restore_leftovers,
     unwrap_leftover,
 )
-from pytest_test_categories.ports.network import BlockerState
+from pytest_test_categories.adapters.sleep import SleepPatchingBlocker
+from pytest_test_categories.ports.network import (
+    BlockerState,
+    EnforcementMode,
+)
+from pytest_test_categories.types import TestSize
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from pytest_mock import MockerFixture
 
 
 class Owner(NamedTuple):
@@ -39,6 +47,26 @@ class AnswersEverything:
     def __getattr__(self, name: str) -> object:
         """Answer any attribute with a function, as some stubs do."""
         return lambda: None
+
+    def __call__(self) -> None:
+        pass
+
+
+class Unbound:
+    def __getattr__(self, name: str) -> object:
+        """Fail on any missing attribute, as a proxy bound to nothing does."""
+        msg = 'unbound proxy'
+        raise RuntimeError(msg)
+
+    def __call__(self) -> None:
+        pass
+
+
+class Intercepting:
+    def __getattribute__(self, name: str) -> object:
+        """Fail on every attribute, including __class__ and __dict__."""
+        msg = 'unbound proxy'
+        raise RuntimeError(msg)
 
     def __call__(self) -> None:
         pass
@@ -81,6 +109,33 @@ class DescribeUnwrapLeftover:
 
         assert unwrap_leftover(stub) is stub
 
+    def it_keeps_a_stand_in_without_running_its_attribute_lookup(self) -> None:
+        stand_in = Unbound()
+
+        assert unwrap_leftover(stand_in) is stand_in
+
+    def it_keeps_a_stand_in_that_intercepts_every_attribute(self) -> None:
+        stand_in = Intercepting()
+
+        assert unwrap_leftover(stand_in) is stand_in
+
+    def it_recognises_a_wrapper_that_is_neither_a_function_nor_a_class(self, mocker: MockerFixture) -> None:
+        wrapper = mark_wrapper(mocker.MagicMock(), original, INACTIVE)
+
+        assert unwrap_leftover(wrapper) is original
+
+    def it_recognises_a_class_wrapper(self) -> None:
+        wrapper = mark_wrapper(type('Wrapper', (), {}), original, INACTIVE)
+
+        assert unwrap_leftover(wrapper) is original
+
+    def it_keeps_a_subclass_of_a_class_wrapper(self) -> None:
+        wrapper = type('Wrapper', (), {})
+        mark_wrapper(wrapper, original, INACTIVE)
+        subclass = type('Subclass', (wrapper,), {})
+
+        assert unwrap_leftover(subclass) is subclass
+
     def it_keeps_a_decorator_that_copied_the_attributes_of_a_wrapper(self) -> None:
         wrapper = mark_wrapper(lambda: None, original, INACTIVE)
         decorated = functools.wraps(wrapper)(lambda: None)
@@ -90,6 +145,21 @@ class DescribeUnwrapLeftover:
 
 def replacement() -> None:
     pass
+
+
+@pytest.mark.small
+class DescribeAWrapperAfterUse:
+    def it_is_freed_with_the_blocker_that_installed_it(self) -> None:
+        blocker = SleepPatchingBlocker()
+        blocker.activate(TestSize.SMALL, EnforcementMode.STRICT)
+        wrapper = weakref.ref(time.sleep)
+        blocker.deactivate()
+        owner = weakref.ref(blocker)
+
+        del blocker
+        gc.collect()
+
+        assert (wrapper(), owner()) == (None, None)
 
 
 @pytest.mark.small

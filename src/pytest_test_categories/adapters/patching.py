@@ -42,6 +42,12 @@ _WRAPPED_BY = '__test_categories_wrapped_by__'
 # referred to weakly, which only a stand-in for a module can be, is not recorded.
 _EVER_PATCHED: dict[tuple[int, str], weakref.ref[Any]] = {}
 
+# The wrappers installed so far, by id. A record is read only from an object that is
+# one of these: asking anything else for an attribute would run its own lookup code,
+# which in a stand-in may do anything, or raise. The references are weak, and drop
+# their entry when the wrapper is freed.
+_WRAPPERS: dict[int, weakref.ref[Any]] = {}
+
 
 class _WrapperOwner(Protocol):
     """A blocker or monitor that installs patching wrappers."""
@@ -52,7 +58,6 @@ class _WrapperOwner(Protocol):
 
 
 class _WrapperRecord(NamedTuple):
-    wrapper: Callable[..., Any]
     original: Callable[..., Any]
     owner: _WrapperOwner
 
@@ -63,7 +68,9 @@ def mark_wrapper(
     owner: _WrapperOwner,
 ) -> Callable[..., Any]:
     """Record what a patching wrapper wraps, and which blocker or monitor installed it."""
-    setattr(wrapper, _WRAPPED_BY, _WrapperRecord(wrapper, original, owner))
+    key = id(wrapper)
+    setattr(wrapper, _WRAPPED_BY, _WrapperRecord(original, owner))
+    _WRAPPERS[key] = weakref.ref(wrapper, lambda _: _WRAPPERS.pop(key, None))
     return wrapper
 
 
@@ -219,8 +226,9 @@ def _wrapper_record(function: Callable[..., Any]) -> _WrapperRecord | None:
     is not mistaken for it.
 
     """
-    record = getattr(function, _WRAPPED_BY, None)
-    # An object such as a stub can answer to any attribute name, so check what came back
-    if isinstance(record, _WrapperRecord) and record.wrapper is function:
-        return record
-    return None
+    marked = _WRAPPERS.get(id(function))
+    # Another object can have the id of a wrapper, so it has to be the very one
+    if marked is None or marked() is not function:
+        return None
+    record: _WrapperRecord = getattr(function, _WRAPPED_BY)
+    return record
