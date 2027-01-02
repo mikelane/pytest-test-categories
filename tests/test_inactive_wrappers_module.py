@@ -55,7 +55,9 @@ DISCARD_PORT = ('127.0.0.1', 9)
 
 
 def _activate(blocker: Any) -> None:  # noqa: ANN401
-    extra: tuple[frozenset[Path], ...] = (frozenset(),) if isinstance(blocker, FilesystemPatchingBlocker) else ()
+    # Only the filesystem blocker also takes the paths it allows
+    extras: dict[type, tuple[frozenset[Path], ...]] = {FilesystemPatchingBlocker: (frozenset(),)}
+    extra = extras.get(type(blocker), ())
     blocker.activate(TestSize.SMALL, EnforcementMode.STRICT, *extra)
 
 
@@ -222,6 +224,12 @@ def _connect_stub(*args: object, **kwargs: object) -> None:  # noqa: ARG001
     return None
 
 
+def _stub_module(name: str, members: dict[str, object]) -> types.ModuleType:
+    module = types.ModuleType(name)
+    vars(module).update(members)
+    return module
+
+
 @pytest.fixture
 def stub_libraries(mocker: MockerFixture) -> None:
     libraries: dict[str, dict[str, object]] = {
@@ -232,10 +240,7 @@ def stub_libraries(mocker: MockerFixture) -> None:
         'redis': {'Redis': _Client, 'StrictRedis': _Client},
         'sqlalchemy': {'create_engine': _connect_stub},
     }
-    modules = {name: types.ModuleType(name) for name in libraries}
-    for name, module in modules.items():
-        vars(module).update(libraries[name])
-    mocker.patch.dict(sys.modules, modules)
+    mocker.patch.dict(sys.modules, {name: _stub_module(name, members) for name, members in libraries.items()})
 
 
 @pytest.mark.medium

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import types
+from itertools import starmap
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -81,14 +82,11 @@ def it_repairs_every_attribute_the_adapters_patch(mocker: MockerFixture) -> None
     ]
     before = _attributes()
     filesystem.activate(TestSize.SMALL, EnforcementMode.STRICT, frozenset())
-    for adapter in others:
-        adapter.activate(TestSize.SMALL, EnforcementMode.STRICT)
+    [adapter.activate(TestSize.SMALL, EnforcementMode.STRICT) for adapter in others]
     during = _attributes()
     patched = {key: during[key] for key in before.keys() & during.keys() if during[key][1] is not before[key][1]}
-    for adapter in [filesystem, *others]:
-        adapter.deactivate()
-    for (_, name), (holder, wrapper) in patched.items():
-        setattr(holder, name, wrapper)
+    [adapter.deactivate() for adapter in [filesystem, *others]]
+    list(starmap(setattr, [(holder, name, wrapper) for (_, name), (holder, wrapper) in patched.items()]))
 
     restore_leftovers()
 
