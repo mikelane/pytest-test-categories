@@ -110,6 +110,25 @@ class Patches:
             _PATCHED[id(holder), name] = weakref.ref(holder)
         self._installed.append((holder, name, wrapper, original))
 
+    def install_unless_mocked(
+        self,
+        holder: object,
+        name: str,
+        real: Callable[..., Any],
+        create: Callable[[Any], Any],
+        *,
+        guarded: bool,
+    ) -> None:
+        """Install what create makes of the real function, leaving a replacement of it alone.
+
+        Unguarded, which is any size but small where only small tests are
+        restricted, the original is put back without a wrapper.
+
+        """
+        original = patchable_original(getattr(holder, name, None), real)
+        if original is not None:
+            self.install(holder, name, create if guarded else leave_unguarded, original)
+
     def restore(self) -> None:
         """Put the originals back where the installed wrappers are still in place.
 

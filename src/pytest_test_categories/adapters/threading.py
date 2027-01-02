@@ -47,8 +47,6 @@ from pydantic import (
 
 from pytest_test_categories.adapters.patching import (
     Patches,
-    leave_unguarded,
-    patchable_original,
 )
 from pytest_test_categories.ports.network import (
     BlockerState,
@@ -161,29 +159,24 @@ class ThreadPatchingMonitor(ThreadMonitorPort):
         self.current_test_size = test_size
         self.current_enforcement_mode = enforcement_mode
 
-        self._guard(threading, 'Thread', _REAL_THREAD, self._create_patched_thread_class)
-        self._guard(
-            _ThreadPoolExecutor, '__init__', _REAL_EXECUTOR_INIT, self._create_patched_thread_pool_executor_init
+        guarded = test_size == TestSize.SMALL
+        self._patches.install_unless_mocked(
+            threading, 'Thread', _REAL_THREAD, self._create_patched_thread_class, guarded=guarded
         )
-        self._guard(
+        self._patches.install_unless_mocked(
+            _ThreadPoolExecutor,
+            '__init__',
+            _REAL_EXECUTOR_INIT,
+            self._create_patched_thread_pool_executor_init,
+            guarded=guarded,
+        )
+        self._patches.install_unless_mocked(
             concurrent.futures,
             'ProcessPoolExecutor',
             _REAL_PROCESS_POOL_EXECUTOR,
             self._create_patched_process_pool_executor,
+            guarded=guarded,
         )
-
-    def _guard(
-        self,
-        holder: object,
-        name: str,
-        real: Callable[..., Any],
-        create: Callable[[Any], Any],
-    ) -> None:
-        """Wrap an attribute for small tests, unless a test has replaced it."""
-        original = patchable_original(getattr(holder, name, None), real)
-        if original is not None:
-            guarded = self.current_test_size == TestSize.SMALL
-            self._patches.install(holder, name, create if guarded else leave_unguarded, original)
 
     def _do_deactivate(self) -> None:
         """Restore the original threading classes."""

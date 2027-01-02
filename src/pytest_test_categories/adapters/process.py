@@ -69,8 +69,6 @@ from pydantic import (
 
 from pytest_test_categories.adapters.patching import (
     Patches,
-    leave_unguarded,
-    patchable_original,
 )
 from pytest_test_categories.adapters.worker_replacement import StdlibWorkerReplacement
 from pytest_test_categories.exceptions import SubprocessViolationError
@@ -226,21 +224,21 @@ class SubprocessPatchingBlocker(ProcessBlockerPort):
         self._patch_os_process_functions()
 
     def _patch_process_start(self) -> None:
-        original = patchable_original(getattr(BaseProcess, 'start', None), REAL_PROCESS_START)
-        if original is not None:
-            guarded = self.current_test_size == TestSize.SMALL
-            create = self._create_patched_process_start if guarded else leave_unguarded
-            self._patches.install(BaseProcess, 'start', create, original)
+        self._patches.install_unless_mocked(
+            BaseProcess,
+            'start',
+            REAL_PROCESS_START,
+            self._create_patched_process_start,
+            guarded=self.current_test_size == TestSize.SMALL,
+        )
 
     def _patch_os_process_functions(self) -> None:
         """Wrap every os.exec* and os.spawn* function this platform provides."""
         object.__setattr__(self, '_activation_pid', _getpid())
         guarded = self.current_test_size == TestSize.SMALL
         for name, real in REAL_OS_FUNCTIONS.items():
-            original = patchable_original(getattr(os, name), real) if hasattr(os, name) else None
-            if original is not None:
-                create = partial(self._create_patched_os_process_function, name) if guarded else leave_unguarded
-                self._patches.install(os, name, create, original)
+            create = partial(self._create_patched_os_process_function, name)
+            self._patches.install_unless_mocked(os, name, real, create, guarded=guarded)
 
     def _do_deactivate(self) -> None:
         """Restore the original subprocess/os functions."""

@@ -48,8 +48,6 @@ from pydantic import (
 
 from pytest_test_categories.adapters.patching import (
     Patches,
-    leave_unguarded,
-    patchable_original,
 )
 from pytest_test_categories.exceptions import NetworkAccessViolationError
 from pytest_test_categories.ports.network import (
@@ -249,10 +247,8 @@ class SocketPatchingNetworkBlocker(NetworkBlockerPort):
         # leftover wrappers and keeps the functions picklable.
         guarded = self.current_test_size == TestSize.SMALL
         for name, real in REAL_LOOKUPS.items():
-            original = patchable_original(getattr(socket, name, None), real)
-            if original is not None:
-                create = partial(self._create_patched_lookup, name) if guarded else leave_unguarded
-                self._patches.install(socket, name, create, original)
+            create = partial(self._create_patched_lookup, name)
+            self._patches.install_unless_mocked(socket, name, real, create, guarded=guarded)
 
     def _create_patched_lookup(self, name: str, original: Callable[..., Any]) -> Callable[..., Any]:
         """Create a lookup wrapper that reports lookups made by small tests.
