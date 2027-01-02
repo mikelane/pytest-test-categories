@@ -14,6 +14,7 @@ from typing import (
 
 import pytest
 
+from pytest_test_categories.adapters import patching
 from pytest_test_categories.adapters.patching import (
     Patches,
     mark_wrapper,
@@ -170,9 +171,6 @@ class DescribePatches:
 
         assert not hasattr(holder, 'guarded')
 
-
-@pytest.mark.small
-class DescribeRestoreLeftovers:
     def it_restores_a_holder_without_a_dict(self) -> None:
         holder = SlotsHolder()
         patches = Patches(INACTIVE)
@@ -182,6 +180,9 @@ class DescribeRestoreLeftovers:
 
         assert holder.guarded is original
 
+
+@pytest.mark.small
+class DescribeRestoreLeftovers:
     def it_repairs_a_recorded_holder_without_a_dict(self) -> None:
         holder = WeakSlotsHolder()
         patches = Patches(INACTIVE)
@@ -246,3 +247,27 @@ class DescribeRestoreLeftovers:
         restore_leftovers()
 
         assert released() is None
+
+    def it_forgets_a_holder_that_has_been_freed(self) -> None:
+        holder = make_holder()
+        key = (id(holder), 'guarded')
+        patches = Patches(INACTIVE)
+        patches.install(holder, 'guarded', make_wrapper)
+        patches.restore()
+
+        del holder
+        gc.collect()
+        restore_leftovers()
+
+        assert key not in patching._EVER_PATCHED
+
+    def it_does_not_copy_an_inherited_leftover_onto_a_subclass(self) -> None:
+        base = make_holder()
+        child: Any = type('Child', (base,), {})
+        Patches(INACTIVE).install(child, 'guarded', make_wrapper)
+        base.guarded = child.guarded
+        del child.guarded
+
+        restore_leftovers()
+
+        assert 'guarded' not in vars(child)

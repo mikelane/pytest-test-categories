@@ -213,13 +213,13 @@ class DescribeScopedPatches:
             from conftest import mock_mkdir
 
             @pytest.fixture(scope='session')
-            def leftover_patch():
+            def session_patch():
                 with pytest.MonkeyPatch.context() as patch:
                     yield patch
 
             @pytest.mark.small
-            def test_patches(leftover_patch):
-                leftover_patch.setattr(pathlib.Path, 'mkdir', mock_mkdir)
+            def test_patches(session_patch):
+                session_patch.setattr(pathlib.Path, 'mkdir', mock_mkdir)
 
             def test_still_sees_the_mock():
                 assert pathlib.Path.mkdir is mock_mkdir

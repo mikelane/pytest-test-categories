@@ -34,6 +34,17 @@ OPTIONAL_LIBRARIES = {
 }
 
 
+ONE_PER_ADAPTER = {
+    ('builtins', 'open'),
+    ('socket', 'getaddrinfo'),
+    ('subprocess', 'run'),
+    ('time', 'sleep'),
+    ('sqlite3', 'connect'),
+    ('psycopg2', 'connect'),
+    ('threading', 'Thread'),
+}
+
+
 class _Client:
     pass
 
@@ -81,5 +92,5 @@ def it_repairs_every_attribute_the_adapters_patch(mocker: MockerFixture) -> None
     restore_leftovers()
 
     after = _attributes()
-    assert len(patched) > len(OPTIONAL_LIBRARIES)
-    assert {(holder, name) for (_, name), (holder, value) in patched.items() if after[_, name][1] is value} == set()
+    assert {(getattr(holder, '__name__', ''), key[1]) for key, (holder, _) in patched.items()} >= ONE_PER_ADAPTER
+    assert {(holder, key[1]) for key, (holder, value) in patched.items() if after[key][1] is value} == set()
