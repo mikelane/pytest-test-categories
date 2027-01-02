@@ -251,9 +251,11 @@ class SleepPatchingBlocker(SleepBlockerPort):
                     and enforcement mode is STRICT.
 
             """
-            delay = args[0] if args else kwargs.get('delay', 0)
-            if not blocker._do_check_sleep_allowed('asyncio.sleep', delay):  # noqa: SLF001
-                blocker._do_on_violation('asyncio.sleep', delay, blocker.current_test_nodeid)  # noqa: SLF001
+            # A call without a delay is wrong, and the original says so better than we can
+            if args or 'delay' in kwargs:
+                delay = args[0] if args else kwargs['delay']
+                if not blocker._do_check_sleep_allowed('asyncio.sleep', delay):  # noqa: SLF001
+                    blocker._do_on_violation('asyncio.sleep', delay, blocker.current_test_nodeid)  # noqa: SLF001
 
             return await original_sleep(*args, **kwargs)
 
